@@ -12,7 +12,12 @@
       "PowerShell(npm run build 2>&1)",
       "PowerShell(npm test 2>&1)",
       "PowerShell(node dist/index.js)",
-      "PowerShell(npm run lint 2>&1)"
+      "PowerShell(npm run lint 2>&1)",
+      "PowerShell($r = Invoke-WebRequest -Uri 'https://c418.bandcamp.com/album/minecraft-volume-alpha' -UserAgent 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' -UseBasicParsing; $r.StatusCode; $r.Content.Length; $r.Content | Out-File -Encoding utf8 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\album-page.html')",
+      "PowerShell($j = Get-Content -Raw 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\tralbum.json' | ConvertFrom-Json; $j.PSObject.Properties.Name -join ', '; ''; 'artist: ' + $j.artist; 'trackinfo count: ' + $j.trackinfo.Count; ''; $j.trackinfo[0] | ConvertTo-Json -Depth 4)",
+      "PowerShell(npx tsx scripts/resolve-album.ts https://c418.bandcamp.com/album/minecraft-volume-alpha --check 2>&1)",
+      "PowerShell('')",
+      "PowerShell(git add -A)"
     ]
   }
 }
