@@ -17,7 +17,19 @@
       "PowerShell($j = Get-Content -Raw 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\tralbum.json' | ConvertFrom-Json; $j.PSObject.Properties.Name -join ', '; ''; 'artist: ' + $j.artist; 'trackinfo count: ' + $j.trackinfo.Count; ''; $j.trackinfo[0] | ConvertTo-Json -Depth 4)",
       "PowerShell(npx tsx scripts/resolve-album.ts https://c418.bandcamp.com/album/minecraft-volume-alpha --check 2>&1)",
       "PowerShell('')",
-      "PowerShell(git add -A)"
+      "PowerShell(git add -A)",
+      "WebSearch",
+      "WebFetch(domain:community.roonlabs.com)",
+      "PowerShell(npx tsx scripts/spike-roon.ts 2>&1)",
+      "PowerShell(9100, 9101, 9330, 9332 | ForEach-Object { $ok = Test-NetConnection -ComputerName 172.19.3.210 -Port $_ -InformationLevel Quiet -WarningAction SilentlyContinue; \"$_ : $ok\" })",
+      "PowerShell($env:ROON_CORE_HOST='172.19.3.210'; $env:ROON_CORE_PORT='9330'; npx tsx scripts/spike-roon.ts 2>&1)",
+      "PowerShell($env:ROON_CORE_HOST='172.19.3.210'; $env:ROON_CORE_PORT='9330'; $env:ROON_LOG='all'; npx tsx scripts/spike-roon.ts 2>&1 | Select-Object -First 30)",
+      "PowerShell($env:ROON_CORE_HOST='172.19.3.210'; $env:ROON_CORE_PORT='9330'; $env:PAIR_TIMEOUT_MS='600000'; npx tsx scripts/spike-roon.ts 2>&1)",
+      "PowerShell(npx tsx scripts/spike-roon-browse.ts 2>&1)",
+      "PowerShell(npx tsx scripts/spike-relay.ts 2>&1)",
+      "PowerShell(curl.exe -s -m 5 -o c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\relay-test.mp3 -D - -H \"Icy-MetaData: 1\" http://172.19.3.126:8090/stream 2>&1)",
+      "PowerShell(Get-Content 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\tasks\\\\baiaggb2j.output' | Select-String -Pattern '\\\\[relay\\\\] GET|from 172.19.3.210' ; '---'; \\(Get-Content 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\tasks\\\\baiaggb2j.output' | Measure-Object -Line\\).Lines)",
+      "PowerShell(curl.exe -s -m 6 -o c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\relay-test2.mp3 -D - http://172.19.3.126:8090/stream)"
     ]
   }
 }
