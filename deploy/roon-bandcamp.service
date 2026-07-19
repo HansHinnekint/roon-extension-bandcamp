@@ -1,0 +1,36 @@
+# systemd unit for roon-extension-bandcamp
+# Install: copy to /etc/systemd/system/roon-bandcamp.service, then
+#   systemctl daemon-reload && systemctl enable --now roon-bandcamp
+#
+# NOTE (verify on target host): if Roon Server runs on this host via the
+# official easy-installer its unit is named roonserver.service. Adjust or
+# drop the After=/Wants= lines if it differs or runs elsewhere.
+
+[Unit]
+Description=Roon Bandcamp extension
+After=network-online.target roonserver.service
+Wants=network-online.target roonserver.service
+
+[Service]
+Type=simple
+User=roon-bandcamp
+WorkingDirectory=/opt/roon-extension-bandcamp/app
+Environment=NODE_ENV=production
+Environment=CONFIG_DIR=/opt/roon-extension-bandcamp/config
+ExecStart=/usr/bin/env node dist/index.js
+Restart=on-failure
+RestartSec=5
+
+# Resource safety — never starve Roon Server on a shared audio host
+MemoryMax=256M
+CPUQuota=25%
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/roon-extension-bandcamp/config
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

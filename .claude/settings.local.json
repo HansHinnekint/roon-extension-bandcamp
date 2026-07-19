@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(node --version)",
+      "PowerShell(npm --version)",
+      "PowerShell(npm view node-roon-api version 2>&1)",
+      "PowerShell(npm view node-roon-api-browse version 2>&1)",
+      "PowerShell(npm view node-roon-api-transport version 2>&1)",
+      "PowerShell(npm view node-roon-api-settings version 2>&1)",
+      "PowerShell(npm view node-roon-api-status version 2>&1)",
+      "PowerShell(npm install 2>&1)",
+      "PowerShell(npm run build 2>&1)",
+      "PowerShell(npm test 2>&1)",
+      "PowerShell(node dist/index.js)",
+      "PowerShell(npm run lint 2>&1)"
+    ]
+  }
+}

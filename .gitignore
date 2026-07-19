@@ -1,0 +1,14 @@
+# Secrets & mutable state — never commit
+config/
+
+# Build & deps
+node_modules/
+dist/
+
+# Logs, editor, OS noise
+*.log
+.DS_Store
+Thumbs.db
+
+# Fixture capture scratch (sanitized fixtures under test/fixtures/ ARE committed)
+test/fixtures/raw/
