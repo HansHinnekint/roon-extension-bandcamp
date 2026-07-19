@@ -3,6 +3,75 @@
 Reverse-engineering findings for the two undocumented halves of this project.
 Everything here was observed empirically — dates matter, behavior can drift.
 
+## Open item: Bandcamp Playlists (noted 2026-07-19, not yet implemented)
+
+Bandcamp has a "Playlists" feature (beta, launched May 2025): fans can
+create personal mixtapes from tracks they've purchased, and optionally make
+them public via a shareable link. Relevant constraints (from Bandcamp's own
+docs, not yet verified against a real playlist page):
+- Only purchased tracks can be added to a playlist.
+- Public playlists still require the viewer to be logged in to listen.
+- Non-streaming/private/deleted tracks are hidden even from the owner's view
+  of a public playlist.
+- Web creation/editing was "coming soon" as of the beta announcement — the
+  app was primary. URL pattern and embedded JSON structure for a playlist
+  page have not yet been captured/verified.
+
+Scope decision: this is out of scope for Phase 2 (Bandcamp module: session,
+collection, tralbum). It belongs in **Phase 3's browse hierarchy** as a
+third root item alongside `My Collection` / `Wishlist` (e.g. `My Playlists`),
+each entry linking to an album/track list resolved the same way collection
+items are. Needs a real fixture capture (with the user's own cookie, if they
+have playlists) before implementation — do not guess the JSON shape.
+
+Correction (2026-07-19): while capturing a real collection fixture, the
+`sequence`/`item_cache` keys prefixed `"p"` (e.g. `p686316484`) turned out to
+be **package** purchases (physical merch bundles, `item_type: "package"`),
+NOT playlists — Bandcamp Playlists is a genuinely separate, still-unverified
+feature. Don't confuse the two when implementing.
+
+## Fan collection & wishlist (verified 2026-07-19, real account: hansh669)
+
+- `GET https://bandcamp.com/{username}` embeds `<div id="pagedata"
+  data-blob="...">` (HTML-entity-encoded JSON). Top-level keys of interest:
+  `fan_data.{fan_id,username}`, `collection_data`, `wishlist_data`,
+  `item_cache.{collection,wishlist}`.
+- `collection_data`/`wishlist_data`: `{ item_count, batch_size (20
+  observed), last_token, sequence: string[] }`. `sequence` holds only the
+  first `batch_size` items even when `item_count` is much larger — the page
+  embed is always just page 1.
+- `item_cache.collection[key]` (key = entries from `sequence`, e.g.
+  `a2806626149`) is a rich object: `item_id`, `item_type` ("album" |
+  "package"), `tralbum_id`/`tralbum_type` ("a"|"t"), `item_title`,
+  `item_url`, `item_art_id`, `band_name`, `num_streamable_tracks`,
+  `is_preorder`, `purchased` (date string), and a `player_data` sub-object
+  that already embeds a **playable stream_url for the featured track** —
+  meaning a collection listing can offer instant playback of one track
+  without a second fetch to the album page.
+- `last_token` format observed: `"<unix_ts>:<item_id>:<type>::"` — treat as
+  fully opaque, never parse; just round-trip it to the next request.
+- Pagination: `POST https://bandcamp.com/api/fancollection/1/collection_items`
+  (wishlist variant: `.../wishlist_items`) with JSON body `{ fan_id,
+  older_than_token, count }`. Response: `{ items: [...], more_available:
+  bool, last_token, tracklists, item_lookup, purchase_infos, collectors }`.
+  `items[]` entries are a superset of the `item_cache` shape (same fields
+  plus `genre_id`, `merch_*`, `licensed_item`, etc.) — schema validates only
+  the fields we consume.
+- Anonymous (no cookie) access works for a public collection; a private one
+  would need the identity cookie — untested live (would require the user's
+  own cookie, which we deliberately never handle ourselves — see
+  src/bandcamp/session.ts).
+
+## Search (verified 2026-07-19)
+
+- `POST https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic`
+  with `{ search_text, search_filter, full_page: false, fan_id: null }`.
+  `search_filter: "a"` scopes to albums. Response: `{ auto: { results: [...
+  ] }, tag, genre }`; each result has `type` ("a" observed; "t"/"b" expected
+  but unverified), `id`, `art_id`, `name`, `band_id`, `band_name`,
+  `item_url_path` (the direct album/track URL — feeds straight into the
+  tralbum resolver).
+
 ## Roon API (via node-roon-api SDK source + live Core 2.70 build 1671)
 
 ### Connection & pairing (verified 2026-07-19)

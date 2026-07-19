@@ -29,7 +29,30 @@
       "PowerShell(npx tsx scripts/spike-relay.ts 2>&1)",
       "PowerShell(curl.exe -s -m 5 -o c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\relay-test.mp3 -D - -H \"Icy-MetaData: 1\" http://172.19.3.126:8090/stream 2>&1)",
       "PowerShell(Get-Content 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\tasks\\\\baiaggb2j.output' | Select-String -Pattern '\\\\[relay\\\\] GET|from 172.19.3.210' ; '---'; \\(Get-Content 'c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\tasks\\\\baiaggb2j.output' | Measure-Object -Line\\).Lines)",
-      "PowerShell(curl.exe -s -m 6 -o c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\relay-test2.mp3 -D - http://172.19.3.126:8090/stream)"
+      "PowerShell(curl.exe -s -m 6 -o c:\\\\Temp\\\\claude\\\\D--ForClaude-RoonBandcamp\\\\49d51c15-ed30-49c1-87c2-8e977163ec71\\\\scratchpad\\\\relay-test2.mp3 -D - http://172.19.3.126:8090/stream)",
+      "Bash(npx tsx *)",
+      "Bash(curl -s -A \"Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36\" \"https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic\" -X POST -H \"Content-Type: application/json\" -d '{\"search_text\":\"preorder\",\"search_filter\":\"a\",\"full_page\":false,\"fan_id\":null}')",
+      "Bash(grep -o 'data-tralbum=\"[^\"]\\\\{1,60\\\\}' /d/ForClaude/RoonBandcamp/test/fixtures/album-unowned-streamable.html)",
+      "Bash(grep -o 'data-tralbum=\"[^\"]\\\\{1,60\\\\}' /d/ForClaude/RoonBandcamp/test/fixtures/album-candidate-preorder.html)",
+      "Bash(node -e ' *)",
+      "Bash(grep -o '&quot;file&quot;:{&quot;mp3-128&quot;:&quot;[^&]*&quot;,&quot;flac&quot;[^}]*}' /d/ForClaude/RoonBandcamp/test/fixtures/album-owned-synthetic.html)",
+      "Bash(grep -o '&quot;file&quot;:{&quot;mp3-128&quot;:&quot;[^}]\\\\{1,150\\\\}' /d/ForClaude/RoonBandcamp/test/fixtures/album-unowned-streamable.html)",
+      "Bash(grep -o '&quot;file&quot;:{&quot;mp3-128&quot;:&quot;[^}]\\\\{1,180\\\\}' /d/ForClaude/RoonBandcamp/test/fixtures/album-owned-synthetic.html)",
+      "Bash(npx vitest *)",
+      "Bash(curl -s -A \"Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36\" \"https://bandcamp.com/c418\" -o /tmp/collection-page.html -w \"%{http_code}\\\\n\")",
+      "Read(//tmp/**)",
+      "Bash(curl -s -A \"Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36\" \"https://bandcamp.com/hansh669\" -o /tmp/hansh669.html -w \"HTTP %{http_code}\\\\n\")",
+      "Bash(python3 -)",
+      "Bash(cp /tmp/hansh669.html \"c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/hansh669.html\")",
+      "Bash(curl -s -A 'Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' -X POST https://bandcamp.com/api/fancollection/1/collection_items -H 'Content-Type: application/json' -d '{\"fan_id\":4463886,\"older_than_token\":\"1769854680:451782598:a::\",\"count\":5}' -o c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/collection-items-page2.json -w 'HTTP %{http_code}\\\\n')",
+      "Bash(grep -oE 'ts=[0-9]{5,}' test/fixtures/fan-page-collection.html)",
+      "Bash(grep -oE 't=[0-9a-f]{16,}' test/fixtures/fan-page-collection.html)",
+      "Bash(curl -s -A 'Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic -X POST -H 'Content-Type: application/json' -d '{\"search_text\":\"minecraft volume alpha\",\"search_filter\":\"a\",\"full_page\":false,\"fan_id\":null}' -o c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/search-albums.json -w 'HTTP %{http_code}\\\\n')",
+      "Bash(npm run *)",
+      "Bash(npm test *)",
+      "Bash(rm -f /tmp/hansh669.html /tmp/fan-*.html /tmp/collection-page.html *)",
+      "Bash(git add *)",
+      "Bash(git -c 'user.name=Hans Hinnekint' -c user.email=hans.hinnekint@mateco.eu commit -q -m ' *)"
     ]
   }
 }

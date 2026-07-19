@@ -11,7 +11,8 @@ import type { BandcampAlbum, BandcampTrack } from '../core/types.js';
  */
 
 const TrackInfoSchema = z.object({
-  id: z.number(),
+  // null for unreleased preorder tracks
+  id: z.number().nullable(),
   title: z.string(),
   artist: z.string().nullable(),
   track_num: z.number().nullable(),
