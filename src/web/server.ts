@@ -85,9 +85,26 @@ export class WebServer {
     if (path === '/api/collection' && req.method === 'GET') return api.collection();
     if (path === '/api/wishlist' && req.method === 'GET') return api.wishlist();
     if (path === '/api/search' && req.method === 'GET') return api.search(url.searchParams.get('q') ?? undefined);
+    if (path === '/api/discover' && req.method === 'GET') {
+      return api.discover({
+        tag: url.searchParams.get('tag') ?? undefined,
+        customTag: url.searchParams.get('customTag') ?? undefined,
+        categoryId: url.searchParams.get('categoryId') ?? undefined,
+        locationId: url.searchParams.get('locationId') ?? undefined,
+        sort: url.searchParams.get('sort') ?? undefined,
+        cursor: url.searchParams.get('cursor') ?? undefined,
+      });
+    }
+    if (path === '/api/discover-filters' && req.method === 'GET') return api.discoverFilters();
+    if (path === '/api/recommendations' && req.method === 'GET') {
+      return api.recommendations(url.searchParams.get('url') ?? undefined);
+    }
+    if (path === '/api/album' && req.method === 'GET') {
+      return api.albumDetail(url.searchParams.get('url') ?? undefined);
+    }
     if (path === '/api/now-playing' && req.method === 'GET') return Promise.resolve(api.nowPlaying());
     if (path === '/api/play' && req.method === 'POST') {
-      const body = (await this.readJsonBody(req)) as { url?: string; zoneId?: string };
+      const body = (await this.readJsonBody(req)) as { url?: string; zoneId?: string; startTrackNum?: number };
       return api.play(body);
     }
     if (path === '/api/control' && req.method === 'POST') {

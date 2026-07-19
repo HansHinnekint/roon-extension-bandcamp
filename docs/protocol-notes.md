@@ -72,6 +72,53 @@ feature. Don't confuse the two when implementing.
   `item_url_path` (the direct album/track URL — feeds straight into the
   tralbum resolver).
 
+## Discover feed & "you may also like" (verified 2026-07-19)
+
+- `GET https://bandcamp.com/discover` embeds `<div id="DiscoverApp"
+  data-blob="...">` (same HTML-entity-encoded-JSON pattern as the fan page).
+  `appData.initialState` holds the filter option lists the UI itself offers:
+  `categories` (all/digital/vinyl/cd/cassette/tshirt), `genres`, `subgenres`
+  (each with a `parentSlug` tying it to a genre), `customTags`, `slices`
+  (`top`="best-selling", `new`="new arrivals", `rand`="surprise me"),
+  `locations` (id `0` = "from anywhere"), `times` (relative windows: fresh,
+  today, this-week, 1w..). Parser: `fetchDiscoverFilters` in
+  `src/bandcamp/discover.ts`.
+- `POST https://bandcamp.com/api/discover/1/discover_web` with `{
+  category_id, tag_norm_names: string[], geoname_id, slice, time_facet_id,
+  cursor, size, include_result_types: ["a","s"], followed_bands }`. Confirmed
+  by intercepting the live page's own `fetch()` calls (monkey-patched
+  `window.fetch`, then drove the UI) — hand-guessing the body shape from the
+  response alone hit `Endpoints::MissingParamError` because genre/tag
+  selection is **not** a separate `genre_id`/`subgenre_id` field as the
+  result objects' `band_genre_id` might suggest; it's folded into
+  `tag_norm_names` (genre, subgenre, and custom tag slugs are interchangeable
+  there). `category_id: 0` / `geoname_id: 0` mean "no filter". `cursor: "*"`
+  starts at page 1; subsequent pages reuse the opaque `cursor` from the
+  previous response (never parse it). We pass `include_result_types: ["a"]`
+  (albums only) since this extension only plays albums/tracks — "s" was
+  observed in the live UI's own request but its meaning wasn't identified.
+  Response: `{ results: [...], result_count, batch_result_count,
+  discover_spec_id, is_following_discover_spec, cursor }` — **no explicit
+  "more available" flag**; treat a full-size batch as the only signal another
+  page might exist (heuristic, not a documented contract).
+- Each result item mirrors the fan-collection item shape loosely but is its
+  own thing: `item_id`, `item_type`/`result_type` ("a" observed), `title`,
+  `item_url`, `band_id`, `album_artist` (nullable — falls back to
+  `band_name`), `band_name`, `band_url`, `band_genre_id`, `band_location`,
+  `primary_image.image_id` (feeds the same `f4.bcbits.com/img/a<id>_<size>`
+  artwork URLs as everywhere else), `price`, `release_date`, `track_count`,
+  `duration`, and a `featured_track` with its own signed `stream_url` (same
+  24h-ish signed-URL caveat as tralbum stream URLs).
+- "If you like X, you may also like" is **not** a separate API call — it's
+  server-rendered directly into every album/track page as `<div
+  id="recommendations_container">` containing `<li class="recommended-album"
+  data-albumid="..." data-albumtitle="..." data-artist="..."
+  data-artistid="...">` entries, each with an `a.album-link` (href = target
+  album URL, carries a `?from=footer-cc-...` tracking suffix we strip) and an
+  `img.album-art`. Parser: `parseRecommendationsHtml` in the same file. Some
+  pages (small/obscure catalogs) omit the container entirely — treat that as
+  "no recommendations", not schema drift.
+
 ## Roon API (via node-roon-api SDK source + live Core 2.70 build 1671)
 
 ### Connection & pairing (verified 2026-07-19)
@@ -159,6 +206,26 @@ connections (one with `Icy-MetaData: 1`, one without). It rejects the stream
     `file: { "mp3-128": "https://t4.bcbits.com/stream/…" }`.
 - **Not streamable** ⇢ `file` is null/absent, or `streaming: 0`, or
   `is_capped: true`.
+- **`play_cap_data`** (verified live 2026-07-19, and confirmed against
+  Bandcamp's own help docs): `{ streaming_limits_enabled, streaming_limit }`.
+  Non-owners get free streaming capped at `streaming_limit` full plays
+  **per track** (Bandcamp default/minimum: 3; artist-configurable higher or
+  disabled entirely — this is NOT a shared budget across the whole release).
+  `trackinfo[].is_capped` reflects whether THAT track has already hit its
+  own limit for the current requester. Once purchased (`is_purchased:
+  true`), streaming is unlimited and `is_capped` stays false regardless of
+  play count. `is_purchased` is `null` when fetched anonymously (no
+  identity cookie) vs. an explicit `true`/`false` when authenticated —
+  `src/bandcamp/tralbum.ts` treats anonymous (`null`) the same as `false`
+  (not owned) when deciding whether to surface `BandcampAlbum.streamingLimit`.
+  Fix applied 2026-07-19: `WebApi.play()` and
+  `BandcampPlaybackSource.resolveFreshStreamUrl` previously fetched album
+  pages anonymously even when the fan's identity cookie was configured
+  (every other Bandcamp call in the app authenticates) — now both pass it,
+  so `is_capped`/`is_purchased` reflect the real account's state instead of
+  a stranger's. When every track on a played release comes back capped,
+  `play()` now says so explicitly (mentions the per-track limit) instead of
+  a generic "no streamable tracks" message.
 - Stream URLs are signed with `ts` + `t` + `token` query params. Observed
   `ts` ≈ **now + 24 h** → treat lifetime as up-to-24h, but resolve lazily at
   play time anyway and re-resolve on 403/410.
@@ -212,3 +279,110 @@ Current state (end of Phase 3): skip works correctly and audibly, bounded
 to roughly ~7s of latency on this network. This is a known, documented
 limitation, not a bug — closing the gap further requires the driver-
 eviction redesign in (3), left as a candidate for Phase 4.
+
+## `api.play()` hit the same "re-select an active station" failure as skip (found 2026-07-19)
+
+While live-testing the Discover feature: clicked Play on a Discover result
+while a *different* track was already playing on the zone (a queue resumed
+from a previous run). The UI's Now Playing panel updated to the new
+album/track immediately, but the zone's actual audio never switched — it
+kept playing the previously-queued track indefinitely, not just delayed.
+
+Root cause: `WebApi.play()` unconditionally called `transport.playStation()`
+on every play, even when the target zone was **already** playing our
+station. That's exactly finding (3) above (the "tried and reverted"
+fresh-connection race) — it was fixed for `api.control('next'/'previous')`
+by dropping the redundant `playStation()` call there, but `play()` (the
+"start a new album" path — Collection/Wishlist/Search/**Discover** all funnel
+through it) still had it, because until Discover existed, `play()` was
+essentially only ever invoked from an idle zone, where re-selecting the
+station is necessary and harmless. Discover surfaced the first realistic
+case of "press Play while something else is already playing."
+
+First fix attempt (reverted): tracked whether the target zone already had
+our station selected via a self-maintained flag (`stationActiveZoneId` in
+`src/index.ts`), and skipped `transport.playStation()` when the flag said it
+was already active. **This went stale in production**: Roon can stop a zone
+independently of this extension — the user stopping it from a Roon Remote,
+the zone timing out, anything — and the flag had no way to notice. Symptom:
+clicking Play appeared to do *nothing* — `queue.playNow()` +
+`requestSkip()` ran and updated the Now Playing panel, but with the zone
+actually `stopped` in Roon and the flag wrongly claiming it was still
+`playing`, `playStation()` never got called, so Roon was never told to
+start. Confirmed live: `GET /api/zones` showed `"state":"stopped"` for the
+zone while `/api/now-playing` showed a freshly-selected album — the queue
+had updated, Roon had not.
+
+Actual fix: don't track our own belief about zone state at all — ask Roon.
+`play()` now calls `transport.listZones()` and only calls
+`transport.playStation()` when the target zone's live `state` is NOT
+`"playing"` or `"loading"` (RoonZone.state is one of `playing` | `paused` |
+`loading` | `stopped`). This is the authoritative source and can't drift:
+whatever stopped the zone, Roon knows about it immediately. `queue.playNow()`
++ `requestSkip()` alone are still sufficient to switch an already-driving
+connection over to the new track — no fresh Roon connection needed there,
+so the race in (3) still never triggers on the common case (zone already
+playing our station).
+
+## Driver connection was always the wrong one, so track titles never showed in Roon (found 2026-07-19)
+
+Audio played correctly, but Roon's zone display never showed a track
+title/artist — only the static station name. Root cause was in
+`src/roon/relay.ts`'s driver/follower assignment (see the class-level doc
+comment on `AudioRelay.driverSocket`): "Roon opens two connections per
+station-select, one that probes with Icy-MetaData and one without" was
+already known, but the assumption was that which one connects first is
+arbitrary — so the old code made whichever connection arrived first the
+"driver" (the long-lived connection that continuously streams and advances
+the queue; the other is a one-shot "follower").
+
+Verified live 2026-07-19 by logging `wantsIcy` alongside `isDriver`: it is
+**not** arbitrary. Across every station-select observed, the plain
+(non-ICY) connection connects first, and the Icy-MetaData one arrives
+~1–5ms later. So "first connection wins" meant the driver was *always* the
+plain connection — audio streamed fine over it, but per-track metadata is
+only ever injected into a connection that asked for it (`icy-metadata: 1`
+header), and that connection was always the disposable one-shot follower
+that streams once and disconnects. Roon was never continuously reading the
+connection carrying title updates.
+
+Fix: `AudioRelay.assignDriverRole()` — a non-ICY connection arriving when no
+driver exists yet provisionally holds the role for
+`DRIVER_DECISION_WINDOW_MS` (200ms), instead of claiming it outright. An ICY
+connection always claims the driver role immediately and demotes any
+provisional non-ICY holder to a one-shot follower. If no ICY connection
+shows up within the window (not observed live so far, but must not deadlock
+into silence), the provisional holder is promoted to driver anyway, so a
+station-select always eventually produces *some* driver. 200ms is
+comfortably below the ~1–3s "Roon gives up waiting for first byte" threshold
+documented above, and only ever adds real delay in that untested no-ICY-at-all
+case — the normal case (ICY arrives ~1-5ms later) resolves almost instantly.
+
+This is a different kind of change from the "tried and reverted" driver
+eviction in the skip/interrupt-latency section above: that was about
+replacing an *already-streaming* driver mid-track (Roon showing confusing
+behavior about which connection is "real" once audio is already flowing).
+This fix only affects the brief decision window at connection time, before
+either connection has been designated driver or started its long-lived
+loop — there is no established audio stream to interrupt or race.
+
+## Non-ASCII track titles were garbled in Roon's display (found 2026-07-19)
+
+"Frédéric & Olivier" showed up mangled on the Roon zone display (audio
+played fine — this was purely a metadata encoding bug). Root cause in
+`icyMetaBlock()` (`src/roon/relay.ts`): it built the ICY StreamTitle text as
+a JS string, then wrote it into the buffer with `'latin1'` encoding while
+sizing the block from `text.length` (JS string length = UTF-16 code unit
+count, i.e. character count). Both choices are wrong for any title with a
+multi-byte UTF-8 character: `'é'` is 1 JS char but 2 UTF-8 bytes, so
+`'latin1'` writes only 1 (wrong, mangled — mojibake) byte for it, and even a
+correct-encoding fix would still under-size the block if `len` weren't
+recomputed from actual byte length. Roon (like other modern ICY clients)
+decodes StreamTitle as UTF-8, not Latin-1.
+
+Fix: encode with `'utf8'` and size the block from `Buffer.byteLength(text,
+'utf8')`, not `text.length`. Pure-ASCII titles are byte-identical either way
+(hence this went unnoticed until a title had an accented/non-Latin
+character), which is also why the pre-existing `icyMetaBlock` tests didn't
+catch it — added a dedicated non-ASCII regression test in
+`test/unit/relay.test.ts`.

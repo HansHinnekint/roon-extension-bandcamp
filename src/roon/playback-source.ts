@@ -29,6 +29,10 @@ export class BandcampPlaybackSource implements RelayTrackSource {
   constructor(
     private readonly queue: Queue,
     private readonly logger: Logger,
+    /** Read lazily (not captured once) so a cookie pasted into Settings
+     *  after startup takes effect on the next fetch, not just after a
+     *  restart. */
+    private readonly getIdentityCookie: () => string | undefined = () => undefined,
   ) {}
 
   /** Most recent track skipped because it wasn't streamable (play limit /
@@ -121,7 +125,8 @@ export class BandcampPlaybackSource implements RelayTrackSource {
   private async resolveFreshStreamUrl(
     track: QueueItem['track'],
   ): Promise<string | undefined> {
-    const html = await fetchPage(track.pageUrl);
+    const identityCookie = this.getIdentityCookie();
+    const html = await fetchPage(track.pageUrl, identityCookie !== undefined ? { identityCookie } : {});
     const album = tralbumToAlbum(parseTralbumHtml(html));
     return album.tracks.find((t) => t.trackNum === track.trackNum)?.streamUrl;
   }

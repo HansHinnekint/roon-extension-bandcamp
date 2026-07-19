@@ -54,6 +54,28 @@ describe('parseTralbumHtml — owned album (synthetic: is_purchased + lossless f
     const album = tralbumToAlbum(tralbum);
     expect(album.tracks[0]!.streamUrl).toMatch(/mp3-128/);
   });
+
+  it('omits streamingLimit for an owned album even if play_cap_data is present', () => {
+    const album = tralbumToAlbum(parseTralbumHtml(load('album-owned-synthetic')));
+    expect(album.streamingLimit).toBeUndefined();
+  });
+});
+
+describe('parseTralbumHtml + tralbumToAlbum — unowned release with a per-track streaming limit', () => {
+  const tralbum = parseTralbumHtml(load('album-streaming-capped'));
+
+  it('parses play_cap_data', () => {
+    expect(tralbum.play_cap_data).toEqual({ streaming_limits_enabled: true, streaming_limit: 3 });
+    // null (not false) is what an anonymous, unauthenticated fetch sees —
+    // verified live: is_purchased only becomes explicit `false` once
+    // authenticated as a non-owning fan.
+    expect(tralbum.is_purchased).toBeNull();
+  });
+
+  it('surfaces the per-track limit on the mapped album since it is not purchased', () => {
+    const album = tralbumToAlbum(tralbum);
+    expect(album.streamingLimit).toBe(3);
+  });
 });
 
 describe('parseTralbumHtml — schema drift', () => {

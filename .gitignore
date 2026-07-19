@@ -12,3 +12,6 @@ Thumbs.db
 
 # Fixture capture scratch (sanitized fixtures under test/fixtures/ ARE committed)
 test/fixtures/raw/
+
+# Browser automation session capture (screenshots, console/page dumps)
+.playwright-mcp/

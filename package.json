@@ -1,9 +1,8 @@
 {
   "name": "roon-extension-bandcamp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Roon extension to browse and play your Bandcamp collection on any Roon zone",
   "type": "module",
-  "private": true,
   "engines": {
     "node": ">=20"
   },

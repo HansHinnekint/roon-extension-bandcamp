@@ -22,6 +22,24 @@
   #search-box { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
   #search-box input { flex: 1; }
   .empty { opacity: 0.6; padding: 1rem 0; }
+  .rec-card { flex-shrink: 0; width: 80px; cursor: pointer; text-align: center; }
+  .rec-card img { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; }
+  .rec-card .rec-title { font-size: 0.75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { cursor: pointer; }
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: flex-start; justify-content: center; padding: 2rem 1rem; overflow-y: auto; z-index: 100; }
+  .modal-card { position: relative; background: Canvas; color: CanvasText; border-radius: 10px; max-width: 480px; width: 100%; padding: 1.25rem; }
+  .modal-close { position: absolute; top: 0.5rem; right: 0.5rem; width: 2rem; height: 2rem; border-radius: 50%; border: none; background: rgba(128,128,128,0.15); font-size: 1.1rem; cursor: pointer; line-height: 1; }
+  .modal-art { display: block; width: 220px; height: 220px; max-width: 100%; object-fit: cover; border-radius: 6px; margin: 0 auto 0.75rem; }
+  .modal-title { font-weight: 700; font-size: 1.1em; text-align: center; }
+  .modal-artist { opacity: 0.75; text-align: center; margin-bottom: 0.75rem; }
+  .modal-play-album { display: block; width: 100%; padding: 0.6rem; margin-bottom: 0.75rem; font-weight: 600; }
+  .modal-tracks { max-height: 40vh; overflow-y: auto; border-top: 1px solid rgba(128,128,128,0.3); }
+  .modal-track-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; border-bottom: 1px solid rgba(128,128,128,0.15); cursor: pointer; }
+  .modal-track-row:hover { background: rgba(128,128,128,0.1); }
+  .modal-track-row.disabled { opacity: 0.4; cursor: default; }
+  .modal-track-row .track-num { opacity: 0.6; width: 1.5em; text-align: right; flex-shrink: 0; }
+  .modal-track-row .track-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-track-row .track-duration { opacity: 0.6; font-size: 0.9em; flex-shrink: 0; }
 </style>
 </head>
 <body>
@@ -36,6 +54,10 @@
       <button id="btn-next">Next ⏭</button>
       <button id="btn-stop">⏹ Stop</button>
     </div>
+    <div id="np-recs" style="display:none; margin-top:0.5rem;">
+      <div style="font-size:0.85em; opacity:0.7; margin-bottom:0.25rem;">You may also like</div>
+      <div id="np-recs-list" style="display:flex; gap:0.5rem; overflow-x:auto;"></div>
+    </div>
   </div>
 
   <div id="search-box">
@@ -47,10 +69,29 @@
     <button data-tab="collection" class="active">Collection</button>
     <button data-tab="wishlist">Wishlist</button>
     <button data-tab="search">Search results</button>
+    <button data-tab="discover">Discover</button>
     <button data-tab="settings">Settings</button>
   </nav>
 
+  <div id="discover-filters" style="display:none; gap:0.5rem; margin-bottom:1rem; flex-wrap: wrap;">
+    <select id="discover-genre"><option value="">all genres</option></select>
+    <input type="text" id="discover-tag" placeholder="tag or label, e.g. gondwana records" style="flex:1; min-width:180px;">
+    <select id="discover-sort">
+      <option value="top">best-selling</option>
+      <option value="new">new arrivals</option>
+      <option value="rand">surprise me</option>
+    </select>
+    <button id="discover-load">Load</button>
+  </div>
+
   <div id="list"></div>
+
+  <div id="album-modal" class="modal-overlay">
+    <div class="modal-card">
+      <button id="modal-close" class="modal-close" aria-label="Close">&times;</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
 
   <div id="settings-panel" style="display:none;">
     <p style="opacity:0.75; font-size:0.9em;">
@@ -87,6 +128,9 @@
 const el = (id) => document.getElementById(id);
 let zones = [];
 let searchResults = [];
+let discoverGenresLoaded = false;
+let discoverItems = [];
+let lastRecommendationsForUrl = null;
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -117,16 +161,117 @@ function renderList(items) {
       </div>
       <button class="play-btn">▶ Play</button>
     `;
-    row.querySelector('.play-btn').addEventListener('click', () => playAlbum(item.url));
+    row.querySelector('.play-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      playAlbum(item.url);
+    });
+    row.addEventListener('click', () => openAlbumModal(item.url));
     list.appendChild(row);
   }
 }
+
+function formatDuration(sec) {
+  if (!sec) return '';
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+let modalRequestUrl = null;
+
+function closeModal() {
+  el('album-modal').style.display = 'none';
+  modalRequestUrl = null;
+}
+
+async function openAlbumModal(url) {
+  modalRequestUrl = url;
+  el('album-modal').style.display = 'flex';
+  el('modal-body').innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const album = await api('/api/album?url=' + encodeURIComponent(url));
+    if (modalRequestUrl !== url) return; // modal was closed or reopened before this resolved
+    renderAlbumModal(album);
+  } catch (err) {
+    if (modalRequestUrl !== url) return;
+    el('modal-body').innerHTML = `<div class="empty">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderAlbumModal(album) {
+  const body = el('modal-body');
+  body.innerHTML = `
+    ${album.artUrl ? `<img class="modal-art" src="${album.artUrl}" alt="">` : ''}
+    <div class="modal-title">${escapeHtml(album.title)}</div>
+    <div class="modal-artist">${escapeHtml(album.artist)}</div>
+    <button class="modal-play-album">▶ Play now</button>
+    <div class="modal-tracks"></div>
+  `;
+  body.querySelector('.modal-play-album').addEventListener('click', () => {
+    playAlbum(album.pageUrl);
+    closeModal();
+  });
+  const tracksEl = body.querySelector('.modal-tracks');
+  for (const t of album.tracks) {
+    const row = document.createElement('div');
+    row.className = 'modal-track-row' + (t.streamable ? '' : ' disabled');
+    row.innerHTML = `
+      <span class="track-num">${t.trackNum}.</span>
+      <span class="track-title">${escapeHtml(t.title)}</span>
+      <span class="track-duration">${formatDuration(t.durationSec)}</span>
+    `;
+    if (t.streamable) {
+      row.addEventListener('click', () => {
+        playAlbum(album.pageUrl, t.trackNum);
+        closeModal();
+      });
+    }
+    tracksEl.appendChild(row);
+  }
+}
+
+el('modal-close').addEventListener('click', closeModal);
+el('album-modal').addEventListener('click', (e) => { if (e.target.id === 'album-modal') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+async function loadDiscoverGenres() {
+  if (discoverGenresLoaded) return;
+  try {
+    const filters = await api('/api/discover-filters');
+    const sel = el('discover-genre');
+    for (const g of filters.genres) {
+      const opt = document.createElement('option');
+      opt.value = g.slug;
+      opt.textContent = g.label;
+      sel.appendChild(opt);
+    }
+    discoverGenresLoaded = true;
+  } catch { /* genre dropdown just stays at "all genres" */ }
+}
+
+async function loadDiscover() {
+  el('list').innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const tag = el('discover-genre').value;
+    const customTag = el('discover-tag').value.trim();
+    const sort = el('discover-sort').value;
+    const params = new URLSearchParams({ sort });
+    if (tag) params.set('tag', tag);
+    if (customTag) params.set('customTag', customTag);
+    const res = await api('/api/discover?' + params.toString());
+    discoverItems = res.items;
+    renderList(discoverItems);
+  } catch (err) {
+    el('list').innerHTML = `<div class="empty">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
 async function loadTab(tab) {
+  el('discover-filters').style.display = tab === 'discover' ? 'flex' : 'none';
   if (tab === 'settings') {
     el('list').style.display = 'none';
     el('settings-panel').style.display = '';
@@ -140,10 +285,17 @@ async function loadTab(tab) {
     if (tab === 'collection') renderList((await api('/api/collection')).items);
     else if (tab === 'wishlist') renderList((await api('/api/wishlist')).items);
     else if (tab === 'search') renderList(searchResults);
+    else if (tab === 'discover') {
+      await loadDiscoverGenres();
+      await loadDiscover();
+    }
   } catch (err) {
     el('list').innerHTML = `<div class="empty">Error: ${escapeHtml(err.message)}</div>`;
   }
 }
+
+el('discover-load').addEventListener('click', loadDiscover);
+el('discover-tag').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadDiscover(); });
 
 async function loadSettings() {
   try {
@@ -180,13 +332,15 @@ el('settings-save').addEventListener('click', async () => {
   }
 });
 
-async function playAlbum(url) {
+async function playAlbum(url, startTrackNum) {
   const zoneId = el('zone-select').value;
+  const body = { url, zoneId };
+  if (startTrackNum !== undefined) body.startTrackNum = startTrackNum;
   try {
     await api('/api/play', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, zoneId }),
+      body: JSON.stringify(body),
     });
     refreshNowPlaying();
   } catch (err) {
@@ -204,6 +358,32 @@ async function refreshZones() {
   }
 }
 
+async function refreshRecommendations(pageUrl) {
+  if (!pageUrl || pageUrl === lastRecommendationsForUrl) return;
+  lastRecommendationsForUrl = pageUrl;
+  try {
+    const recs = await api('/api/recommendations?url=' + encodeURIComponent(pageUrl));
+    const container = el('np-recs');
+    const list = el('np-recs-list');
+    if (!recs.length) {
+      container.style.display = 'none';
+      return;
+    }
+    list.innerHTML = '';
+    for (const rec of recs) {
+      const card = document.createElement('div');
+      card.className = 'rec-card';
+      card.innerHTML = `
+        ${rec.artUrl ? `<img src="${rec.artUrl}" alt="">` : ''}
+        <div class="rec-title">${escapeHtml(rec.title)}</div>
+      `;
+      card.addEventListener('click', () => openAlbumModal(rec.pageUrl));
+      list.appendChild(card);
+    }
+    container.style.display = '';
+  } catch { /* recommendations are a nice-to-have; ignore failures */ }
+}
+
 async function refreshNowPlaying() {
   try {
     const np = await api('/api/now-playing');
@@ -219,6 +399,13 @@ async function refreshNowPlaying() {
         + `<a href="${escapeHtml(np.notStreamable.pageUrl)}" target="_blank" rel="noopener">Open in browser to purchase</a>`;
     } else {
       notice.style.display = 'none';
+    }
+
+    if (np.current && np.current.pageUrl) {
+      refreshRecommendations(np.current.pageUrl);
+    } else {
+      lastRecommendationsForUrl = null;
+      el('np-recs').style.display = 'none';
     }
   } catch { /* ignore transient errors */ }
 }

@@ -25,6 +25,11 @@ const TrackInfoSchema = z.object({
   title_link: z.string().nullable().optional(),
 });
 
+const PlayCapDataSchema = z.object({
+  streaming_limits_enabled: z.boolean(),
+  streaming_limit: z.number(),
+});
+
 const TralbumSchema = z.object({
   artist: z.string().nullable(),
   item_type: z.string(), // "album" | "track"
@@ -32,6 +37,12 @@ const TralbumSchema = z.object({
   art_id: z.number().nullable().optional(),
   url: z.string(),
   is_purchased: z.boolean().nullable().optional(),
+  // Bandcamp's free-streaming-limit setting for this release (per
+  // https://get.bandcamp.help — default 3, artist-configurable, or
+  // disabled entirely). The limit is PER TRACK, not a shared album-wide
+  // budget: `trackinfo[].is_capped` reflects whether THAT track has already
+  // hit it for this requester. Once purchased, streaming is unlimited.
+  play_cap_data: PlayCapDataSchema.nullable().optional(),
   trackinfo: z.array(TrackInfoSchema),
   current: z.object({
     title: z.string(),
@@ -79,12 +90,15 @@ export function tralbumToAlbum(t: Tralbum): BandcampAlbum {
       ...(streamUrl !== undefined ? { streamUrl } : {}),
     };
   });
+  const streamingLimit =
+    t.play_cap_data?.streaming_limits_enabled && !t.is_purchased ? t.play_cap_data.streaming_limit : undefined;
   return {
     title: t.current.title,
     artist: albumArtist,
     pageUrl: t.url,
     tracks,
     ...(artId !== undefined ? { artId } : {}),
+    ...(streamingLimit !== undefined ? { streamingLimit } : {}),
   };
 }
 

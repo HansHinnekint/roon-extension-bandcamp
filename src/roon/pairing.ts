@@ -1,11 +1,20 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import RoonApi, { type RoonCore } from 'node-roon-api';
 import RoonApiTransport from 'node-roon-api-transport';
 import RoonApiBrowse from 'node-roon-api-browse';
 import RoonApiStatus from 'node-roon-api-status';
 import { configDir } from '../core/config.js';
 import type { Logger } from '../core/logger.js';
+
+// Single source of truth for the version Roon displays in Settings ->
+// Extensions — read from package.json rather than duplicated as a literal,
+// which drifted silently (still said "0.1.0" after a 0.2.0 release).
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const { version: packageVersion } = JSON.parse(
+  readFileSync(join(__dirname, '../../package.json'), 'utf8'),
+) as { version: string };
 
 export interface PairingOptions {
   logger: Logger;
@@ -46,7 +55,7 @@ export class RoonConnection {
     this.roon = new RoonApi({
       extension_id: 'eu.hinnekint.bandcamp',
       display_name: 'Bandcamp',
-      display_version: '0.1.0',
+      display_version: packageVersion,
       publisher: 'Hans Hinnekint',
       email: 'hans.hinnekint@mateco.eu',
       website: 'https://github.com/hhinnekint/roon-extension-bandcamp',

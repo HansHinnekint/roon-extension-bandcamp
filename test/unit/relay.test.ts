@@ -33,14 +33,32 @@ describe('icyMetaBlock', () => {
     const block = icyMetaBlock('Artist - Title');
     expect(block.length % 16).toBe(1); // 1 length byte + N*16
     const lenByte = block[0]!;
-    const text = block.toString('latin1', 1, 1 + lenByte * 16);
+    const text = block.toString('utf8', 1, 1 + lenByte * 16);
     expect(text).toContain("StreamTitle='Artist - Title';");
   });
 
   it('strips single quotes from the title to avoid breaking the ICY format', () => {
     const block = icyMetaBlock("Artist's Song");
-    const text = block.toString('latin1', 1);
+    const text = block.toString('utf8', 1);
     expect(text).not.toContain("Artist's Song");
+  });
+
+  it('encodes non-ASCII titles as UTF-8, sized in bytes not characters', () => {
+    // Regression test: "Frédéric" showed up garbled in Roon's display.
+    // Root cause was writing with 'latin1' (1 byte per JS UTF-16 code
+    // unit) while sizing the block from `text.length` (character count) —
+    // both wrong for multi-byte UTF-8 characters like 'é' (2 bytes each).
+    const title = 'Frédéric & Olivier';
+    const block = icyMetaBlock(title);
+    const lenByte = block[0]!;
+    const expectedText = `StreamTitle='${title}';`;
+    const expectedBytes = Buffer.byteLength(expectedText, 'utf8');
+
+    // the block must be large enough to hold every UTF-8 byte, not just
+    // every character
+    expect(lenByte * 16).toBeGreaterThanOrEqual(expectedBytes);
+    const text = block.toString('utf8', 1, 1 + expectedBytes);
+    expect(text).toBe(expectedText);
   });
 });
 
@@ -225,6 +243,73 @@ describe('AudioRelay', () => {
     expect(currentTrackCalls).toBe(2); // both connections still got to read the current track
     expect(a.length).toBeGreaterThan(0);
     expect(b.length).toBeGreaterThan(0);
+
+    await relay.stop();
+  });
+
+  it('makes the ICY-metadata connection the driver even though the plain connection connects first', async () => {
+    // Regression test: Roon's two per-station-select connections are not a
+    // coin-flip — live testing showed the plain (non-ICY) one always
+    // connects first, ~1-5ms before the Icy-MetaData one. The old
+    // first-to-connect-wins logic therefore made the driver (the connection
+    // that continuously streams and advances the queue — the one Roon
+    // actually plays) the WRONG one every time: audio played fine, but
+    // titles never reached Roon, because metadata is only injected on a
+    // connection that asked for it, and that connection was always the
+    // disposable one-shot follower instead.
+    //
+    // Two tracks, so driver vs. follower is unambiguous from behavior alone
+    // (not just headers): a one-shot follower streams whatever is current
+    // ONCE and never advances; only the driver loops and reaches track two.
+    const track1 = Buffer.alloc(48_000, 0xbb);
+    const track2 = Buffer.alloc(20_000, 0xcc);
+    let position = 0;
+    let advanceCalls = 0;
+    const source: RelayTrackSource = {
+      currentTrack: async () => (position === 0 ? { title: 'First', artist: 'A', audio: track1 } : { title: 'Second', artist: 'A', audio: track2 }),
+      advance: () => {
+        advanceCalls += 1;
+        position += 1;
+        return position < 2;
+      },
+    };
+    const relay = new AudioRelay({ port: 0, stationName: 'Bandcamp', source, logger: createLogger('silent') });
+    await relay.start();
+    const port = (relay as unknown as { server: { address: () => { port: number } } }).server.address().port;
+
+    const fetchOnce = (icy: boolean) =>
+      new Promise<{ headers: import('node:http').IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+        get(
+          { host: '127.0.0.1', port, path: '/stream', headers: icy ? { 'Icy-MetaData': '1' } : {} },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+            res.on('error', reject);
+          },
+        ).on('error', reject);
+      });
+
+    // plain connection first, ICY one shortly after — matches the observed
+    // live ordering exactly (not simultaneous, like the existing two-
+    // connections-race test above, which doesn't care which one wins).
+    const plainPromise = fetchOnce(false);
+    await new Promise((r) => setTimeout(r, 5));
+    const icyPromise = fetchOnce(true);
+    const [plain, icy] = await Promise.all([plainPromise, icyPromise]);
+
+    expect(icy.headers['icy-metaint']).toBeDefined();
+    expect(plain.headers['icy-metaint']).toBeUndefined();
+    expect(advanceCalls).toBe(2); // the driver looped through both tracks
+
+    // The follower streamed whatever was current once and stopped — its
+    // body is bounded by a single track's worth of audio, plus at most a
+    // couple of stray ICY-negotiation bytes; nowhere near both tracks combined.
+    expect(plain.body.length).toBeLessThan(track1.length + track2.length);
+    // The driver made it all the way through both tracks (its body is at
+    // least as long as both tracks combined; ICY metadata blocks add a few
+    // extra bytes on top, so strictly greater, not just equal).
+    expect(icy.body.length).toBeGreaterThan(track1.length + track2.length);
 
     await relay.stop();
   });

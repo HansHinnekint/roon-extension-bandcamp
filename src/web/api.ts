@@ -4,7 +4,15 @@ import type { BandcampPlaybackSource } from '../roon/playback-source.js';
 import { fetchFullCollection, type CollectionItem } from '../bandcamp/collection.js';
 import { searchBandcamp, isBandcampUrl } from '../bandcamp/search.js';
 import { fetchPage } from '../bandcamp/client.js';
-import { parseTralbumHtml, tralbumToAlbum } from '../bandcamp/tralbum.js';
+import { parseTralbumHtml, tralbumToAlbum, artUrl } from '../bandcamp/tralbum.js';
+import {
+  discoverBandcamp,
+  fetchDiscoverFilters,
+  parseRecommendationsHtml,
+  slugifyTag,
+  type DiscoverItem,
+  type DiscoverQuery,
+} from '../bandcamp/discover.js';
 import { validateSession } from '../bandcamp/session.js';
 import { SessionExpired } from '../bandcamp/errors.js';
 import type { Logger } from '../core/logger.js';
@@ -65,6 +73,16 @@ function serverError(message: string): ApiResponse {
 export class WebApi {
   constructor(private readonly deps: WebApiDeps) {}
 
+  /** Authenticate as the fan whenever we have a cookie: is_capped/is_purchased
+   *  are computed per-requester, so fetching anonymously (while every other
+   *  Bandcamp call in the app authenticates) can show a stricter capped
+   *  state than the fan's own account actually has. */
+  private async fetchAlbum(url: string) {
+    const identityCookie = this.deps.bandcampIdentityCookie();
+    const html = await fetchPage(url, identityCookie !== undefined ? { identityCookie } : {});
+    return tralbumToAlbum(parseTralbumHtml(html));
+  }
+
   async zones(): Promise<ApiResponse> {
     const transport = this.deps.transport();
     if (!transport) return serverError('not paired with a Roon Core yet');
@@ -99,12 +117,74 @@ export class WebApi {
     );
   }
 
+  async discover(query: {
+    tag?: string | undefined;
+    customTag?: string | undefined;
+    categoryId?: string | undefined;
+    locationId?: string | undefined;
+    sort?: string | undefined;
+    cursor?: string | undefined;
+  }): Promise<ApiResponse> {
+    const tags = [
+      ...(query.tag ? [query.tag] : []),
+      ...(query.customTag?.trim() ? [slugifyTag(query.customTag)] : []),
+    ];
+    const discoverQuery: DiscoverQuery = {
+      tags,
+      slice: query.sort === 'new' || query.sort === 'rand' ? query.sort : 'top',
+      ...(query.categoryId ? { categoryId: Number(query.categoryId) } : {}),
+      ...(query.locationId ? { locationId: Number(query.locationId) } : {}),
+      ...(query.cursor ? { cursor: query.cursor } : {}),
+    };
+    const page = await discoverBandcamp(discoverQuery);
+    return ok({
+      items: page.items.map(toDiscoverApiItem),
+      cursor: page.cursor,
+      hasMore: page.hasMore,
+    });
+  }
+
+  async discoverFilters(): Promise<ApiResponse> {
+    const filters = await fetchDiscoverFilters();
+    return ok(filters);
+  }
+
+  async recommendations(url: string | undefined): Promise<ApiResponse> {
+    if (!url || !isBandcampUrl(url)) return badRequest('missing or invalid Bandcamp url');
+    const html = await fetchPage(url);
+    return ok(parseRecommendationsHtml(html));
+  }
+
+  /** Track listing for the "click an album to see it bigger, then choose
+   *  play-album or play-from-track" detail view. */
+  async albumDetail(url: string | undefined): Promise<ApiResponse> {
+    if (!url || !isBandcampUrl(url)) return badRequest('missing or invalid Bandcamp url');
+    const album = await this.fetchAlbum(url);
+    return ok({
+      title: album.title,
+      artist: album.artist,
+      pageUrl: album.pageUrl,
+      artUrl: album.artId !== undefined ? artUrl(album.artId, 5) : undefined,
+      tracks: album.tracks.map((t) => ({
+        trackNum: t.trackNum,
+        title: t.title,
+        durationSec: t.durationSec,
+        streamable: t.streamable,
+      })),
+    });
+  }
+
   nowPlaying(): ApiResponse {
     const current = this.deps.queue.current();
     const notStreamable = this.deps.playbackSource.getLastNotStreamable();
     return ok({
       current: current
-        ? { title: current.track.title, artist: current.track.artist, album: current.track.album }
+        ? {
+            title: current.track.title,
+            artist: current.track.artist,
+            album: current.track.album,
+            pageUrl: current.track.pageUrl,
+          }
         : null,
       hasNext: this.deps.queue.hasNext(),
       hasPrevious: this.deps.queue.hasPrevious(),
@@ -115,22 +195,57 @@ export class WebApi {
     });
   }
 
-  async play(input: { url?: string; zoneId?: string }): Promise<ApiResponse> {
+  async play(input: { url?: string; zoneId?: string; startTrackNum?: number }): Promise<ApiResponse> {
     if (!input.url || !isBandcampUrl(input.url)) return badRequest('missing or invalid Bandcamp url');
     const zoneId = input.zoneId ?? this.deps.defaultZoneId();
     if (!zoneId) return badRequest('no zone specified and no default zone configured');
     const transport = this.deps.transport();
     if (!transport) return serverError('not paired with a Roon Core yet');
 
-    const html = await fetchPage(input.url);
-    const album = tralbumToAlbum(parseTralbumHtml(html));
-    const streamableTracks = album.tracks.filter((t) => t.streamable);
-    if (streamableTracks.length === 0) return badRequest('no streamable tracks on this album');
+    const album = await this.fetchAlbum(input.url);
+    // Playing "from" a track means that track and everything after it, in
+    // album order — not just that one track — matching how a normal album
+    // player's "play from here" behaves.
+    const tracksFromStart =
+      input.startTrackNum !== undefined
+        ? album.tracks.filter((t) => t.trackNum >= input.startTrackNum!)
+        : album.tracks;
+    const streamableTracks = tracksFromStart.filter((t) => t.streamable);
+    if (streamableTracks.length === 0) {
+      const limitNote = album.streamingLimit
+        ? ` — Bandcamp's free-streaming limit for this release is ${album.streamingLimit} play(s) per track, and these tracks look like they've already hit it`
+        : '';
+      return badRequest(`no streamable tracks on this album${limitNote}`);
+    }
 
     this.deps.queue.playNow(streamableTracks);
     this.deps.setDefaultZoneId(zoneId);
-    this.deps.requestSkip(); // cut over immediately if something was already streaming
-    await transport.playStation(this.deps.stationName, zoneId);
+    // Cuts over a driver connection that's already streaming, the same way
+    // skip does — cheap and always safe to call.
+    this.deps.requestSkip();
+    // Only (re)select the station in Roon when this zone isn't already
+    // playing it — checked live against Roon's own zone state, not a flag we
+    // track ourselves (a first attempt at that drifted from reality: Roon
+    // can stop a zone independently of us, e.g. the user stops it from a
+    // Roon Remote, and a stale "still active" flag then silently swallowed
+    // Play clicks — the queue/now-playing updated but nothing actually
+    // played). Re-selecting an already-active station makes Roon open a
+    // second connection to the relay; since the first connection is already
+    // the "driver" (see relay.ts), the new one is treated as a disposable
+    // one-shot "follower" — but Roon's own playback pointer can end up
+    // pinned to that follower instead, so once it streams its one packet
+    // and ends, the zone appears to keep playing whatever the ORIGINAL
+    // driver has (observed live: clicking Play on a Discover result while
+    // something was already playing left the old track playing instead of
+    // switching). Exactly the "tried and reverted" failure from the skip
+    // path in docs/protocol-notes.md, just reachable from here too. "loading"
+    // counts as already-active too — it's the transient state right after we
+    // (or Roon) just started this same station.
+    const zones = await transport.listZones();
+    const zone = zones.find((z) => z.zone_id === zoneId);
+    if (!zone || (zone.state !== 'playing' && zone.state !== 'loading')) {
+      await transport.playStation(this.deps.stationName, zoneId);
+    }
     return ok({ started: true, album: album.title, trackCount: streamableTracks.length });
   }
 
@@ -214,5 +329,15 @@ function toApiItem(item: CollectionItem) {
     url: item.item_url,
     artId: item.item_art_id ?? undefined,
     streamableTracks: item.num_streamable_tracks ?? undefined,
+  };
+}
+
+function toDiscoverApiItem(item: DiscoverItem) {
+  return {
+    title: item.title,
+    artist: item.album_artist ?? item.band_name,
+    url: item.item_url,
+    artId: item.primary_image?.image_id,
+    location: item.band_location || undefined,
   };
 }

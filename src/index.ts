@@ -108,7 +108,7 @@ const roonConnection = new RoonConnection({
   },
 });
 
-const playbackSource = new BandcampPlaybackSource(queue, logger);
+const playbackSource = new BandcampPlaybackSource(queue, logger, () => state.bandcamp.identityCookie);
 const relay = new AudioRelay({ stationName: STATION_NAME, source: playbackSource, logger });
 
 const api = new WebApi({
