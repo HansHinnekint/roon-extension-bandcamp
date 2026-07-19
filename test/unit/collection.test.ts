@@ -34,6 +34,17 @@ describe('fetchFanCollectionPage', () => {
     expect(page.collection.hasMore).toBe(true);
     expect(page.collection.lastToken).toMatch(/^\d+:\d+:/);
   });
+
+  it('reads wishlist first-page items from pending_sequence (undocumented asymmetry vs. collection_data)', async () => {
+    mockFetchOnce(load('fan-page-collection.html'));
+    const { fetchFanCollectionPage } = await import('../../src/bandcamp/collection.js');
+    const page = await fetchFanCollectionPage('hansh669');
+
+    expect(page.wishlist.itemCount).toBeGreaterThan(0);
+    expect(page.wishlist.items.length).toBeGreaterThan(0);
+    expect(page.wishlist.items[0]!.item_title).toBeTypeOf('string');
+    expect(page.wishlist.hasMore).toBe(true);
+  });
 });
 
 describe('fetchCollectionItemsPage', () => {
@@ -48,6 +59,38 @@ describe('fetchCollectionItemsPage', () => {
     expect(result.items[0]!.item_title).toBeTypeOf('string');
     expect(result.hasMore).toBe(true);
     expect(result.lastToken).toMatch(/^\d+:\d+:/);
+  });
+});
+
+describe('fetchFullCollection', () => {
+  it('paginates until more_available is false', async () => {
+    const finalPage = JSON.stringify({
+      items: [
+        {
+          item_id: 999,
+          item_type: 'album',
+          tralbum_id: 999,
+          tralbum_type: 'a',
+          item_title: 'Last Page Album',
+          item_url: 'https://example.bandcamp.com/album/last',
+          band_name: 'Example Band',
+        },
+      ],
+      more_available: false,
+      last_token: '1:2:a::',
+    });
+    let call = 0;
+    globalThis.fetch = vi.fn(async () => {
+      call += 1;
+      return new Response(call === 1 ? load('fan-page-collection.html') : finalPage, { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const { fetchFullCollection } = await import('../../src/bandcamp/collection.js');
+    const items = await fetchFullCollection('hansh669', 'collection');
+
+    expect(call).toBe(2); // 1 fan-page fetch + exactly 1 pagination call, then stopped
+    expect(items.some((i) => i.item_title === 'Last Page Album')).toBe(true);
+    expect(items.length).toBeGreaterThan(20); // first batch + the final page item
   });
 });
 

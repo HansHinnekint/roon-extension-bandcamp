@@ -37,6 +37,10 @@ const CollectionDataSchema = z.object({
   batch_size: z.number(),
   last_token: z.string(),
   sequence: z.array(z.string()),
+  // Wishlist's first-page items arrive here instead of `sequence` (verified
+  // live 2026-07-19: collection_data uses `sequence`, wishlist_data uses
+  // `pending_sequence` for the same purpose — an undocumented asymmetry).
+  pending_sequence: z.array(z.string()).optional(),
 });
 
 const FanDataSchema = z.object({
@@ -105,9 +109,15 @@ export async function fetchFanCollectionPage(
     },
     wishlist: {
       itemCount: wishlist_data.item_count,
-      items: orderBySequence(item_cache.wishlist, wishlist_data.sequence),
+      items: orderBySequence(
+        item_cache.wishlist,
+        wishlist_data.sequence.length > 0 ? wishlist_data.sequence : (wishlist_data.pending_sequence ?? []),
+      ),
       lastToken: wishlist_data.last_token,
-      hasMore: wishlist_data.sequence.length < wishlist_data.item_count,
+      hasMore:
+        (wishlist_data.sequence.length > 0
+          ? wishlist_data.sequence.length
+          : (wishlist_data.pending_sequence?.length ?? 0)) < wishlist_data.item_count,
     },
   };
 }

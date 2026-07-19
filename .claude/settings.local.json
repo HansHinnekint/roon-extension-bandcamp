@@ -52,7 +52,17 @@
       "Bash(npm test *)",
       "Bash(rm -f /tmp/hansh669.html /tmp/fan-*.html /tmp/collection-page.html *)",
       "Bash(git add *)",
-      "Bash(git -c 'user.name=Hans Hinnekint' -c user.email=hans.hinnekint@mateco.eu commit -q -m ' *)"
+      "Bash(git -c 'user.name=Hans Hinnekint' -c user.email=hans.hinnekint@mateco.eu commit -q -m ' *)",
+      "mcp__jcodemunch__menu",
+      "mcp__jcodemunch__order",
+      "Bash(ROON_CORE_HOST=172.19.3.210 ROON_CORE_PORT=9330 WEB_PORT=3000 node dist/index.js)",
+      "Bash(ROON_CORE_HOST=172.19.3.210 ROON_CORE_PORT=9330 WEB_PORT=8090 node dist/index.js)",
+      "Bash(curl -s -A 'Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' -X POST https://bandcamp.com/api/fancollection/1/wishlist_items -H 'Content-Type: application/json' -d '{\"fan_id\":4463886,\"older_than_token\":\"1614970558:2696148966:a::\",\"count\":5}' -o c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/wishlist-items-page2.json -w 'HTTP %{http_code}\\\\n')",
+      "Bash(grep -o '&quot;pending_sequence&quot;:\\\\[[^]]\\\\{0,50\\\\}' test/fixtures/fan-page-collection.html)",
+      "Bash(curl -s -A \"Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36\" \"https://caughtinjoy.bandcamp.com/album/black-velvet-orbit\" -o /tmp/bvo.html)",
+      "Bash(curl -s -A 'Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' https://caughtinjoy.bandcamp.com/album/black-velvet-orbit -o c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/bvo.html)",
+      "Bash(netstat -ano)",
+      "Bash(git check-ignore *)"
     ]
   }
 }

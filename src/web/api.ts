@@ -1,0 +1,159 @@
+import type { Queue } from '../core/queue.js';
+import type { RoonTransport } from '../roon/transport.js';
+import type { BandcampPlaybackSource } from '../roon/playback-source.js';
+import { fetchFullCollection, type CollectionItem } from '../bandcamp/collection.js';
+import { searchBandcamp, isBandcampUrl } from '../bandcamp/search.js';
+import { fetchPage } from '../bandcamp/client.js';
+import { parseTralbumHtml, tralbumToAlbum } from '../bandcamp/tralbum.js';
+import type { Logger } from '../core/logger.js';
+
+/**
+ * JSON API consumed by the companion web page (src/web/public/index.html).
+ * This exists because Roon's Remote apps cannot host a third-party
+ * extension's own browse hierarchy (see docs/protocol-notes.md) — so
+ * browsing happens here instead, and playback is triggered via
+ * RoonTransport.playStation once the queue is set.
+ */
+export interface WebApiDeps {
+  queue: Queue;
+  playbackSource: BandcampPlaybackSource;
+  transport: () => RoonTransport | undefined;
+  stationName: string;
+  defaultZoneId: () => string | undefined;
+  bandcampUsername: () => string | undefined;
+  logger: Logger;
+  /** Interrupts whatever the relay is currently streaming so a queue
+   *  position change (skip/previous/stop) takes effect immediately. */
+  requestSkip: () => void;
+}
+
+export interface ApiResponse {
+  status: number;
+  body: unknown;
+}
+
+function ok(body: unknown): ApiResponse {
+  return { status: 200, body };
+}
+function badRequest(message: string): ApiResponse {
+  return { status: 400, body: { error: message } };
+}
+function serverError(message: string): ApiResponse {
+  return { status: 500, body: { error: message } };
+}
+
+export class WebApi {
+  constructor(private readonly deps: WebApiDeps) {}
+
+  async zones(): Promise<ApiResponse> {
+    const transport = this.deps.transport();
+    if (!transport) return serverError('not paired with a Roon Core yet');
+    const zones = await transport.listZones();
+    return ok(zones.map((z) => ({ id: z.zone_id, name: z.display_name, state: z.state })));
+  }
+
+  async collection(): Promise<ApiResponse> {
+    const username = this.deps.bandcampUsername();
+    if (!username) return badRequest('no Bandcamp username configured yet');
+    const items = await fetchFullCollection(username, 'collection');
+    return ok({ itemCount: items.length, items: items.map(toApiItem) });
+  }
+
+  async wishlist(): Promise<ApiResponse> {
+    const username = this.deps.bandcampUsername();
+    if (!username) return badRequest('no Bandcamp username configured yet');
+    const items = await fetchFullCollection(username, 'wishlist');
+    return ok({ itemCount: items.length, items: items.map(toApiItem) });
+  }
+
+  async search(query: string | undefined): Promise<ApiResponse> {
+    if (!query || !query.trim()) return badRequest('missing query');
+    const results = await searchBandcamp(query, 'a');
+    return ok(
+      results.map((r) => ({
+        title: r.name,
+        artist: r.band_name,
+        url: r.item_url_path,
+        artId: r.art_id ?? undefined,
+      })),
+    );
+  }
+
+  nowPlaying(): ApiResponse {
+    const current = this.deps.queue.current();
+    return ok({
+      current: current
+        ? { title: current.track.title, artist: current.track.artist, album: current.track.album }
+        : null,
+      hasNext: this.deps.queue.hasNext(),
+      hasPrevious: this.deps.queue.hasPrevious(),
+      queueLength: this.deps.queue.length,
+    });
+  }
+
+  async play(input: { url?: string; zoneId?: string }): Promise<ApiResponse> {
+    if (!input.url || !isBandcampUrl(input.url)) return badRequest('missing or invalid Bandcamp url');
+    const zoneId = input.zoneId ?? this.deps.defaultZoneId();
+    if (!zoneId) return badRequest('no zone specified and no default zone configured');
+    const transport = this.deps.transport();
+    if (!transport) return serverError('not paired with a Roon Core yet');
+
+    const html = await fetchPage(input.url);
+    const album = tralbumToAlbum(parseTralbumHtml(html));
+    const streamableTracks = album.tracks.filter((t) => t.streamable);
+    if (streamableTracks.length === 0) return badRequest('no streamable tracks on this album');
+
+    this.deps.queue.playNow(streamableTracks);
+    this.deps.requestSkip(); // cut over immediately if something was already streaming
+    await transport.playStation(this.deps.stationName, zoneId);
+    return ok({ started: true, album: album.title, trackCount: streamableTracks.length });
+  }
+
+  async control(action: string): Promise<ApiResponse> {
+    const transport = this.deps.transport();
+    const zoneId = this.deps.defaultZoneId();
+    switch (action) {
+      case 'next': {
+        // Await the prefetch before interrupting the relay, so the new
+        // track's audio is already in hand when the stream loop resumes —
+        // otherwise the ~11 MB download happens in the relay's hot path
+        // and the listener hears silence for however long that takes.
+        //
+        // NOTE: re-selecting the station (transport.playStation again) to
+        // force Roon onto a fresh connection was tried and reverted — Roon
+        // opened new connections without necessarily dropping the old one,
+        // and this relay's driver assignment (first-come-stays-driver)
+        // treated the new ones as disposable followers, which Roon then
+        // appeared to switch to, cutting audio after one packet. A correct
+        // "evict the old driver" redesign is needed before retrying this;
+        // see docs/protocol-notes.md.
+        const advanced = await this.deps.playbackSource.skipToNext();
+        this.deps.requestSkip();
+        return ok({ advanced });
+      }
+      case 'previous': {
+        const moved = await this.deps.playbackSource.skipToPrevious();
+        this.deps.requestSkip();
+        return ok({ moved });
+      }
+      case 'stop': {
+        if (transport && zoneId) await transport.control(zoneId, 'stop');
+        this.deps.queue.clear();
+        this.deps.requestSkip();
+        return ok({ stopped: true });
+      }
+      default:
+        return badRequest(`unknown action "${action}"`);
+    }
+  }
+}
+
+function toApiItem(item: CollectionItem) {
+  return {
+    title: item.item_title,
+    artist: item.band_name,
+    url: item.item_url,
+    artId: item.item_art_id ?? undefined,
+    streamableTracks: item.num_streamable_tracks ?? undefined,
+  };
+}

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bandcamp for Roon</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 1rem; }
+  h1 { font-size: 1.25rem; }
+  nav { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+  nav button { flex: 1; padding: 0.5rem; }
+  nav button.active { font-weight: bold; border-bottom: 2px solid currentColor; }
+  .row { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid rgba(128,128,128,0.3); }
+  .row img { width: 48px; height: 48px; object-fit: cover; flex-shrink: 0; }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .meta .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .meta .artist { opacity: 0.7; font-size: 0.9em; }
+  #now-playing { position: sticky; top: 0; background: Canvas; padding: 0.75rem; border: 1px solid rgba(128,128,128,0.3); border-radius: 8px; margin-bottom: 1rem; }
+  #now-playing .controls { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+  select, input[type=text] { padding: 0.4rem; }
+  #search-box { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+  #search-box input { flex: 1; }
+  .empty { opacity: 0.6; padding: 1rem 0; }
+</style>
+</head>
+<body>
+  <h1>Bandcamp for Roon</h1>
+
+  <div id="now-playing">
+    <div><strong>Zone:</strong> <select id="zone-select"></select></div>
+    <div id="np-track" class="empty">Nothing playing</div>
+    <div class="controls">
+      <button id="btn-prev">⏮ Previous</button>
+      <button id="btn-next">Next ⏭</button>
+      <button id="btn-stop">⏹ Stop</button>
+    </div>
+  </div>
+
+  <div id="search-box">
+    <input type="text" id="search-input" placeholder="Search Bandcamp albums…">
+    <button id="search-btn">Search</button>
+  </div>
+
+  <nav>
+    <button data-tab="collection" class="active">Collection</button>
+    <button data-tab="wishlist">Wishlist</button>
+    <button data-tab="search">Search results</button>
+  </nav>
+
+  <div id="list"></div>
+
+<script>
+const el = (id) => document.getElementById(id);
+let zones = [];
+let searchResults = [];
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+function artUrl(artId) {
+  return artId ? `https://f4.bcbits.com/img/a${artId}_3.jpg` : '';
+}
+
+function renderList(items) {
+  const list = el('list');
+  if (!items.length) {
+    list.innerHTML = '<div class="empty">Nothing here yet.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `
+      ${item.artId ? `<img src="${artUrl(item.artId)}" alt="">` : ''}
+      <div class="meta">
+        <div class="title">${escapeHtml(item.title)}</div>
+        <div class="artist">${escapeHtml(item.artist || '')}</div>
+      </div>
+      <button class="play-btn">▶ Play</button>
+    `;
+    row.querySelector('.play-btn').addEventListener('click', () => playAlbum(item.url));
+    list.appendChild(row);
+  }
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadTab(tab) {
+  el('list').innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    if (tab === 'collection') renderList((await api('/api/collection')).items);
+    else if (tab === 'wishlist') renderList((await api('/api/wishlist')).items);
+    else if (tab === 'search') renderList(searchResults);
+  } catch (err) {
+    el('list').innerHTML = `<div class="empty">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function playAlbum(url) {
+  const zoneId = el('zone-select').value;
+  try {
+    await api('/api/play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, zoneId }),
+    });
+    refreshNowPlaying();
+  } catch (err) {
+    alert('Could not start playback: ' + err.message);
+  }
+}
+
+async function refreshZones() {
+  try {
+    zones = await api('/api/zones');
+    const sel = el('zone-select');
+    sel.innerHTML = zones.map((z) => `<option value="${z.id}">${escapeHtml(z.name)}</option>`).join('');
+  } catch {
+    el('zone-select').innerHTML = '<option>Roon not connected</option>';
+  }
+}
+
+async function refreshNowPlaying() {
+  try {
+    const np = await api('/api/now-playing');
+    el('np-track').className = np.current ? '' : 'empty';
+    el('np-track').textContent = np.current
+      ? `${np.current.artist} — ${np.current.title} (${np.current.album})`
+      : 'Nothing playing';
+  } catch { /* ignore transient errors */ }
+}
+
+for (const btn of document.querySelectorAll('nav button')) {
+  btn.addEventListener('click', () => {
+    document.querySelector('nav button.active').classList.remove('active');
+    btn.classList.add('active');
+    loadTab(btn.dataset.tab);
+  });
+}
+
+el('search-btn').addEventListener('click', async () => {
+  const q = el('search-input').value.trim();
+  if (!q) return;
+  try {
+    searchResults = await api('/api/search?q=' + encodeURIComponent(q));
+    document.querySelector('nav button.active').classList.remove('active');
+    document.querySelector('[data-tab="search"]').classList.add('active');
+    renderList(searchResults);
+  } catch (err) {
+    alert('Search failed: ' + err.message);
+  }
+});
+el('search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') el('search-btn').click(); });
+
+el('btn-next').addEventListener('click', () => api('/api/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({action:'next'}) }).then(refreshNowPlaying));
+el('btn-prev').addEventListener('click', () => api('/api/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({action:'previous'}) }).then(refreshNowPlaying));
+el('btn-stop').addEventListener('click', () => api('/api/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({action:'stop'}) }).then(refreshNowPlaying));
+
+refreshZones();
+loadTab('collection');
+refreshNowPlaying();
+setInterval(refreshNowPlaying, 5000);
+</script>
+</body>
+</html>

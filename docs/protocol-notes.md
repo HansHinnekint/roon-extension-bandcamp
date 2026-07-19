@@ -167,3 +167,48 @@ connections (one with `Icy-MetaData: 1`, one without). It rejects the stream
   works for streamable public tracks.
 - Artwork: `https://f4.bcbits.com/img/a<art_id>_<size>.jpg`, size 3 ≈ 100px,
   5 ≈ 700px, 10 ≈ 1200px.
+
+## Skip/interrupt latency (investigated 2026-07-19)
+
+The relay is one long-lived HTTP connection per zone (Roon fetches `/stream`
+once and keeps reading). Roon buffers ahead of actual playback on that
+connection — bytes it has already received but not yet played. A skip
+(Next/Previous) that just changes the queue position and interrupts the
+in-flight write still has to wait for Roon to drain whatever it already
+buffered before it reaches the newly-arriving bytes on the SAME connection.
+
+Findings, in order:
+1. **Prefetch-before-skip is real and necessary.** The manual skip path
+   (`api.control`) originally mutated `queue` directly, bypassing
+   `BandcampPlaybackSource`'s prefetch/caching — so the ~11 MB track
+   download happened inside the relay's hot path after already interrupting
+   playback. Fixed via `BandcampPlaybackSource.skipToNext/skipToPrevious`,
+   which await the fetch before signaling the relay. This turned an
+   unbounded, silence-during-download delay into a small deterministic one
+   (~1s on this network for a full track fetch).
+2. **`BURST_BYTES` sets a floor on skip latency.** The relay sends an
+   initial unpaced burst (needed for Roon to accept the stream at all — see
+   the top of this file) — every byte of that burst is buffer Roon has to
+   drain before an interrupt takes effect. Reduced from 192_000 (~12s) to
+   32_000 (~2s). Live measurement: perceived skip delay went from ~12s to
+   ~7s — a real improvement, but NOT proportional to the burst change,
+   meaning Roon likely maintains some additional read-ahead buffer of its
+   own beyond what we control by tuning burst size. A verified floor exists;
+   its exact size is not yet characterized.
+3. **Tried and reverted: forcing a fresh connection on skip.** Hypothesis:
+   have `api.control('next')` re-call `transport.playStation()` so Roon
+   opens a brand-new connection with zero backlog, sidestepping (2)
+   entirely. Live result: Roon opened new connections but did NOT
+   necessarily drop the original one; the relay's driver-assignment
+   (first-connection-stays-driver-until-it-dies) treated the new
+   connections as disposable one-shot followers. Roon appears to switch its
+   actual playback to whichever connection it just freshly requested, so
+   once that follower connection sent one packet and ended, audio cut out
+   entirely (~3s after skip). **Reverted** — this needs a proper "newest
+   connection evicts and replaces the current driver, explicitly ending the
+   old socket" redesign before it's safe to retry, not a quick add-on.
+
+Current state (end of Phase 3): skip works correctly and audibly, bounded
+to roughly ~7s of latency on this network. This is a known, documented
+limitation, not a bug — closing the gap further requires the driver-
+eviction redesign in (3), left as a candidate for Phase 4.
