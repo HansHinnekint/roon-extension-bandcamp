@@ -19,10 +19,18 @@ function stripStreamUrl(track: BandcampTrack): QueueItem['track'] {
 export class Queue {
   private items: QueueItem[];
   private position: number;
+  private readonly onChange: (() => void) | undefined;
 
-  constructor(state?: QueueState) {
+  /**
+   * `onChange` fires after every state-mutating call, so callers can persist
+   * to config/state.json without having to remember to do it at each call
+   * site (see src/index.ts) — state survives a restart or crash, not just
+   * a clean shutdown.
+   */
+  constructor(state?: QueueState, onChange?: () => void) {
     this.items = state?.items ?? [];
     this.position = state?.position ?? 0;
+    this.onChange = onChange;
   }
 
   static fromState(state: QueueState): Queue {
@@ -45,11 +53,13 @@ export class Queue {
   playNow(tracks: BandcampTrack[]): void {
     this.items = tracks.map((track) => ({ track: stripStreamUrl(track) }));
     this.position = 0;
+    this.onChange?.();
   }
 
   /** Append tracks to the end of the queue without disturbing playback. */
   enqueue(tracks: BandcampTrack[]): void {
     this.items.push(...tracks.map((track) => ({ track: stripStreamUrl(track) })));
+    this.onChange?.();
   }
 
   current(): QueueItem | undefined {
@@ -69,15 +79,18 @@ export class Queue {
   advance(): QueueItem | undefined {
     if (!this.hasNext()) {
       this.position = this.items.length; // parked past the end: current() -> undefined
+      this.onChange?.();
       return undefined;
     }
     this.position += 1;
+    this.onChange?.();
     return this.current();
   }
 
   /** Move to the previous track. Clamped at the first item. */
   previous(): QueueItem | undefined {
     this.position = Math.max(0, this.position - 1);
+    this.onChange?.();
     return this.current();
   }
 
@@ -87,11 +100,13 @@ export class Queue {
       throw new RangeError(`skipTo(${index}) out of bounds for queue of length ${this.items.length}`);
     }
     this.position = index;
+    this.onChange?.();
     return this.current();
   }
 
   clear(): void {
     this.items = [];
     this.position = 0;
+    this.onChange?.();
   }
 }

@@ -62,7 +62,8 @@
       "Bash(curl -s -A \"Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36\" \"https://caughtinjoy.bandcamp.com/album/black-velvet-orbit\" -o /tmp/bvo.html)",
       "Bash(curl -s -A 'Mozilla/5.0 \\(X11; Linux x86_64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/126.0 Safari/537.36' https://caughtinjoy.bandcamp.com/album/black-velvet-orbit -o c:/Temp/claude/D--ForClaude-RoonBandcamp/49d51c15-ed30-49c1-87c2-8e977163ec71/scratchpad/bvo.html)",
       "Bash(netstat -ano)",
-      "Bash(git check-ignore *)"
+      "Bash(git check-ignore *)",
+      "Bash(node -e \"const d=JSON.parse\\(require\\('fs'\\).readFileSync\\(0,'utf8'\\)\\); console.log\\('queue items:', d.queue.items.length, 'position:', d.queue.position, 'defaultZone:', d.settings.defaultZoneId\\)\")"
     ]
   }
 }

@@ -131,3 +131,40 @@ describe('Queue — clear', () => {
     expect(q.current()).toBeUndefined();
   });
 });
+
+describe('Queue — onChange', () => {
+  it('fires after every state-mutating call, so callers can auto-persist', () => {
+    let calls = 0;
+    const q = new Queue(undefined, () => (calls += 1));
+
+    q.playNow([track(1), track(2), track(3)]);
+    expect(calls).toBe(1);
+    q.enqueue([track(4)]);
+    expect(calls).toBe(2);
+    q.advance();
+    expect(calls).toBe(3);
+    q.previous();
+    expect(calls).toBe(4);
+    q.skipTo(2);
+    expect(calls).toBe(5);
+    q.clear();
+    expect(calls).toBe(6);
+  });
+
+  it('does not fire on read-only calls', () => {
+    let calls = 0;
+    const q = new Queue(undefined, () => (calls += 1));
+    q.playNow([track(1)]);
+    calls = 0; // reset after the one mutating call above
+
+    q.current();
+    q.hasNext();
+    q.hasPrevious();
+    expect(calls).toBe(0);
+  });
+
+  it('is optional — omitting it does not throw', () => {
+    const q = new Queue();
+    expect(() => q.playNow([track(1)])).not.toThrow();
+  });
+});

@@ -5,6 +5,8 @@ import { fetchFullCollection, type CollectionItem } from '../bandcamp/collection
 import { searchBandcamp, isBandcampUrl } from '../bandcamp/search.js';
 import { fetchPage } from '../bandcamp/client.js';
 import { parseTralbumHtml, tralbumToAlbum } from '../bandcamp/tralbum.js';
+import { validateSession } from '../bandcamp/session.js';
+import { SessionExpired } from '../bandcamp/errors.js';
 import type { Logger } from '../core/logger.js';
 
 /**
@@ -20,11 +22,29 @@ export interface WebApiDeps {
   transport: () => RoonTransport | undefined;
   stationName: string;
   defaultZoneId: () => string | undefined;
+  /** Remembers the last zone actually used, so a restart can auto-resume
+   *  onto the same zone without the user having to pick one again. */
+  setDefaultZoneId: (zoneId: string) => void;
   bandcampUsername: () => string | undefined;
+  bandcampIdentityCookie: () => string | undefined;
   logger: Logger;
   /** Interrupts whatever the relay is currently streaming so a queue
    *  position change (skip/previous/stop) takes effect immediately. */
   requestSkip: () => void;
+  getSettings: () => {
+    username: string | undefined;
+    hasCookie: boolean;
+    defaultZoneId: string | undefined;
+    logLevel: string;
+    allowUnownedPreviews: boolean;
+  };
+  updateSettings: (input: {
+    username?: string;
+    identityCookie?: string;
+    defaultZoneId?: string;
+    logLevel?: string;
+    allowUnownedPreviews?: boolean;
+  }) => void;
 }
 
 export interface ApiResponse {
@@ -55,14 +75,14 @@ export class WebApi {
   async collection(): Promise<ApiResponse> {
     const username = this.deps.bandcampUsername();
     if (!username) return badRequest('no Bandcamp username configured yet');
-    const items = await fetchFullCollection(username, 'collection');
+    const items = await fetchFullCollection(username, 'collection', this.deps.bandcampIdentityCookie());
     return ok({ itemCount: items.length, items: items.map(toApiItem) });
   }
 
   async wishlist(): Promise<ApiResponse> {
     const username = this.deps.bandcampUsername();
     if (!username) return badRequest('no Bandcamp username configured yet');
-    const items = await fetchFullCollection(username, 'wishlist');
+    const items = await fetchFullCollection(username, 'wishlist', this.deps.bandcampIdentityCookie());
     return ok({ itemCount: items.length, items: items.map(toApiItem) });
   }
 
@@ -81,6 +101,7 @@ export class WebApi {
 
   nowPlaying(): ApiResponse {
     const current = this.deps.queue.current();
+    const notStreamable = this.deps.playbackSource.getLastNotStreamable();
     return ok({
       current: current
         ? { title: current.track.title, artist: current.track.artist, album: current.track.album }
@@ -88,6 +109,9 @@ export class WebApi {
       hasNext: this.deps.queue.hasNext(),
       hasPrevious: this.deps.queue.hasPrevious(),
       queueLength: this.deps.queue.length,
+      notStreamable: notStreamable
+        ? { title: notStreamable.title, artist: notStreamable.artist, pageUrl: notStreamable.pageUrl }
+        : null,
     });
   }
 
@@ -104,6 +128,7 @@ export class WebApi {
     if (streamableTracks.length === 0) return badRequest('no streamable tracks on this album');
 
     this.deps.queue.playNow(streamableTracks);
+    this.deps.setDefaultZoneId(zoneId);
     this.deps.requestSkip(); // cut over immediately if something was already streaming
     await transport.playStation(this.deps.stationName, zoneId);
     return ok({ started: true, album: album.title, trackCount: streamableTracks.length });
@@ -145,6 +170,40 @@ export class WebApi {
       default:
         return badRequest(`unknown action "${action}"`);
     }
+  }
+
+  settings(): ApiResponse {
+    return ok(this.deps.getSettings());
+  }
+
+  /**
+   * Cookie-paste flow (deliberately not username/password — see
+   * docs/protocol-notes.md and the conversation that decided this): the
+   * cookie is validated against the user's own collection page before
+   * being persisted, so a typo or expired paste is caught immediately
+   * instead of silently failing on the next collection fetch.
+   */
+  async updateSettings(input: {
+    username?: string;
+    identityCookie?: string;
+    defaultZoneId?: string;
+    logLevel?: string;
+    allowUnownedPreviews?: boolean;
+  }): Promise<ApiResponse> {
+    if (input.identityCookie) {
+      const username = input.username ?? this.deps.bandcampUsername();
+      if (!username) return badRequest('set a Bandcamp username before pasting a cookie');
+      try {
+        await validateSession(username, input.identityCookie);
+      } catch (err) {
+        if (err instanceof SessionExpired) {
+          return badRequest(`could not validate that cookie for "${username}": ${err.message}`);
+        }
+        throw err;
+      }
+    }
+    this.deps.updateSettings(input);
+    return ok(this.deps.getSettings());
   }
 }
 

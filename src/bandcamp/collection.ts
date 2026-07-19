@@ -175,7 +175,7 @@ export async function fetchFullCollection(
   kind: 'collection' | 'wishlist' = 'collection',
   identityCookie?: string,
 ): Promise<CollectionItem[]> {
-  const page = await fetchFanCollectionPage(username);
+  const page = await fetchFanCollectionPage(username, identityCookie);
   const first = kind === 'collection' ? page.collection : page.wishlist;
   const items = [...first.items];
   let hasMore = first.hasMore;

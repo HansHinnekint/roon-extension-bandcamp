@@ -12,20 +12,37 @@ import type { Logger } from '../core/logger.js';
  * and caches a few recent tracks so re-reading the current track (e.g. a
  * second probing connection from Roon) doesn't re-fetch from Bandcamp.
  */
+/** Surfaced to the web UI (see WebApi.nowPlaying) so a play-limit or
+ *  disabled-streaming skip isn't silent — the plan explicitly calls for
+ *  this rather than failing quietly. */
+export interface NotStreamableNotice {
+  title: string;
+  artist: string;
+  pageUrl: string;
+}
+
 export class BandcampPlaybackSource implements RelayTrackSource {
   private readonly cache = new Map<string, Buffer>();
   private readonly maxCacheEntries = 3;
+  private lastNotStreamable: NotStreamableNotice | undefined;
 
   constructor(
     private readonly queue: Queue,
     private readonly logger: Logger,
   ) {}
 
+  /** Most recent track skipped because it wasn't streamable (play limit /
+   *  artist-disabled streaming / preorder), if any. */
+  getLastNotStreamable(): NotStreamableNotice | undefined {
+    return this.lastNotStreamable;
+  }
+
   async currentTrack(): Promise<RelayTrack | null> {
     const item = this.queue.current();
     if (!item) return null;
     const audio = await this.getAudio(item);
     if (!audio) return null;
+    this.lastNotStreamable = undefined; // a track is playing again — clear any stale notice
     return { title: item.track.title, artist: item.track.artist, audio };
   }
 
@@ -66,26 +83,39 @@ export class BandcampPlaybackSource implements RelayTrackSource {
     const cached = this.cache.get(key);
     if (cached) return cached;
 
-    const streamUrl = await this.resolveFreshStreamUrl(item.track);
-    if (!streamUrl) {
-      this.logger.warn({ title: item.track.title }, 'playback: track not streamable, skipping');
-      return null;
-    }
-    const res = await fetch(streamUrl);
-    if (!res.ok) {
+    // Signed stream URLs expire (~24h observed, but resolve lazily and
+    // re-resolve on failure regardless — see docs/protocol-notes.md). One
+    // retry with a freshly-resolved URL covers a URL that was stale or
+    // momentarily rejected; a second failure means the track is genuinely
+    // not streamable right now (play limit / disabled / preorder).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const streamUrl = await this.resolveFreshStreamUrl(item.track);
+      if (!streamUrl) break; // Bandcamp itself reports no file — no point retrying
+      const res = await fetch(streamUrl);
+      if (res.ok) {
+        const audio = stripId3(Buffer.from(await res.arrayBuffer()));
+        this.cache.set(key, audio);
+        if (this.cache.size > this.maxCacheEntries) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest !== undefined) this.cache.delete(oldest);
+        }
+        return audio;
+      }
+      const retryable = res.status === 403 || res.status === 410;
       this.logger.warn(
-        { title: item.track.title, status: res.status },
-        'playback: stream fetch failed, skipping',
+        { title: item.track.title, status: res.status, attempt, willRetry: retryable && attempt === 0 },
+        'playback: stream fetch failed',
       );
-      return null;
+      if (!retryable) break;
     }
-    const audio = stripId3(Buffer.from(await res.arrayBuffer()));
-    this.cache.set(key, audio);
-    if (this.cache.size > this.maxCacheEntries) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest !== undefined) this.cache.delete(oldest);
-    }
-    return audio;
+
+    this.lastNotStreamable = {
+      title: item.track.title,
+      artist: item.track.artist,
+      pageUrl: item.track.pageUrl,
+    };
+    this.logger.warn({ title: item.track.title }, 'playback: track not streamable, skipping');
+    return null;
   }
 
   private async resolveFreshStreamUrl(

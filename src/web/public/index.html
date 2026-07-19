@@ -30,6 +30,7 @@
   <div id="now-playing">
     <div><strong>Zone:</strong> <select id="zone-select"></select></div>
     <div id="np-track" class="empty">Nothing playing</div>
+    <div id="np-not-streamable" style="display:none; color:#b45309; font-size:0.9em; margin-top:0.25rem;"></div>
     <div class="controls">
       <button id="btn-prev">⏮ Previous</button>
       <button id="btn-next">Next ⏭</button>
@@ -46,9 +47,41 @@
     <button data-tab="collection" class="active">Collection</button>
     <button data-tab="wishlist">Wishlist</button>
     <button data-tab="search">Search results</button>
+    <button data-tab="settings">Settings</button>
   </nav>
 
   <div id="list"></div>
+
+  <div id="settings-panel" style="display:none;">
+    <p style="opacity:0.75; font-size:0.9em;">
+      Paste your Bandcamp <code>identity</code> cookie here to browse a private
+      collection/wishlist. Get it from your browser's DevTools:
+      Application/Storage &rarr; Cookies &rarr; bandcamp.com &rarr; <code>identity</code>.
+      It's stored locally and never leaves this extension.
+    </p>
+    <label style="display:block; margin-bottom:0.5rem;">
+      Bandcamp username<br>
+      <input type="text" id="settings-username" style="width:100%;">
+    </label>
+    <label style="display:block; margin-bottom:0.5rem;">
+      Identity cookie <span id="settings-cookie-status" style="opacity:0.7;"></span><br>
+      <input type="password" id="settings-cookie" style="width:100%;" placeholder="leave blank to keep the current one">
+    </label>
+    <label style="display:block; margin-bottom:0.5rem;">
+      Log level<br>
+      <select id="settings-loglevel">
+        <option value="info">info</option>
+        <option value="debug">debug</option>
+        <option value="warn">warn</option>
+        <option value="error">error</option>
+      </select>
+    </label>
+    <label style="display:block; margin-bottom:0.5rem;">
+      <input type="checkbox" id="settings-allow-unowned"> Allow playing unowned preview tracks
+    </label>
+    <button id="settings-save">Save</button>
+    <span id="settings-status" style="margin-left:0.5rem;"></span>
+  </div>
 
 <script>
 const el = (id) => document.getElementById(id);
@@ -94,6 +127,14 @@ function escapeHtml(s) {
 }
 
 async function loadTab(tab) {
+  if (tab === 'settings') {
+    el('list').style.display = 'none';
+    el('settings-panel').style.display = '';
+    await loadSettings();
+    return;
+  }
+  el('list').style.display = '';
+  el('settings-panel').style.display = 'none';
   el('list').innerHTML = '<div class="empty">Loading…</div>';
   try {
     if (tab === 'collection') renderList((await api('/api/collection')).items);
@@ -103,6 +144,41 @@ async function loadTab(tab) {
     el('list').innerHTML = `<div class="empty">Error: ${escapeHtml(err.message)}</div>`;
   }
 }
+
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    el('settings-username').value = s.username || '';
+    el('settings-loglevel').value = s.logLevel;
+    el('settings-allow-unowned').checked = s.allowUnownedPreviews;
+    el('settings-cookie-status').textContent = s.hasCookie ? '(a cookie is currently set)' : '(none set)';
+  } catch (err) {
+    el('settings-status').textContent = 'Error loading settings: ' + err.message;
+  }
+}
+
+el('settings-save').addEventListener('click', async () => {
+  const body = {
+    username: el('settings-username').value.trim(),
+    logLevel: el('settings-loglevel').value,
+    allowUnownedPreviews: el('settings-allow-unowned').checked,
+  };
+  const cookie = el('settings-cookie').value.trim();
+  if (cookie) body.identityCookie = cookie;
+  el('settings-status').textContent = 'Saving…';
+  try {
+    await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    el('settings-cookie').value = '';
+    el('settings-status').textContent = 'Saved.';
+    await loadSettings();
+  } catch (err) {
+    el('settings-status').textContent = 'Error: ' + err.message;
+  }
+});
 
 async function playAlbum(url) {
   const zoneId = el('zone-select').value;
@@ -135,6 +211,15 @@ async function refreshNowPlaying() {
     el('np-track').textContent = np.current
       ? `${np.current.artist} — ${np.current.title} (${np.current.album})`
       : 'Nothing playing';
+
+    const notice = el('np-not-streamable');
+    if (np.notStreamable) {
+      notice.style.display = '';
+      notice.innerHTML = `Skipped "${escapeHtml(np.notStreamable.title)}" — preview limit reached or streaming disabled. `
+        + `<a href="${escapeHtml(np.notStreamable.pageUrl)}" target="_blank" rel="noopener">Open in browser to purchase</a>`;
+    } else {
+      notice.style.display = 'none';
+    }
   } catch { /* ignore transient errors */ }
 }
 

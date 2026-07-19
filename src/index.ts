@@ -6,21 +6,78 @@
  */
 import { logger } from './core/logger.js';
 import { loadState, saveState } from './core/config.js';
-import { Queue } from './core/queue.js';
+import { Queue, type QueueState } from './core/queue.js';
 import { RoonConnection } from './roon/pairing.js';
 import { RoonTransport } from './roon/transport.js';
 import { AudioRelay } from './roon/relay.js';
 import { BandcampPlaybackSource } from './roon/playback-source.js';
 import { WebApi } from './web/api.js';
 import { WebServer } from './web/server.js';
+import { fetchFanCollectionPage } from './bandcamp/collection.js';
 
 const STATION_NAME = process.env.STATION_NAME ?? 'Bandcamp';
 const WEB_PORT = Number(process.env.WEB_PORT ?? 3000);
 
 const state = loadState();
-const queue = new Queue({ items: [], position: 0 });
+
+function persistQueue(): void {
+  const queueState = queue.toState();
+  saveState({ ...state, queue: { items: queueState.items as unknown[], position: queueState.position } });
+}
+
+function setDefaultZoneId(zoneId: string): void {
+  state.settings.defaultZoneId = zoneId;
+  persistQueue();
+}
+
+function getSettings() {
+  return {
+    username: state.bandcamp.username,
+    hasCookie: Boolean(state.bandcamp.identityCookie),
+    defaultZoneId: state.settings.defaultZoneId,
+    logLevel: state.settings.logLevel,
+    allowUnownedPreviews: state.settings.allowUnownedPreviews,
+  };
+}
+
+function updateSettings(input: {
+  username?: string;
+  identityCookie?: string;
+  defaultZoneId?: string;
+  logLevel?: string;
+  allowUnownedPreviews?: boolean;
+}): void {
+  if (input.username !== undefined) state.bandcamp.username = input.username;
+  if (input.identityCookie !== undefined) state.bandcamp.identityCookie = input.identityCookie;
+  if (input.defaultZoneId !== undefined) state.settings.defaultZoneId = input.defaultZoneId;
+  if (input.logLevel !== undefined) state.settings.logLevel = input.logLevel;
+  if (input.allowUnownedPreviews !== undefined) state.settings.allowUnownedPreviews = input.allowUnownedPreviews;
+  persistQueue();
+}
+
+// Restores whatever was playing before the last restart/crash — without
+// this, every restart silently drops the queue and the user has to
+// re-select an album (observed during Phase 3 live testing).
+const queue = new Queue(state.queue as unknown as QueueState, persistQueue);
 
 let transport: RoonTransport | undefined;
+
+/**
+ * Roon's extension list only shows one status line, so make it useful per
+ * the plan (§4.5): "Connected — N items in collection" when we can say so,
+ * falling back to the plain pairing message otherwise. Best-effort — a
+ * failed collection fetch here must never affect pairing itself.
+ */
+function updateStatus(baseMessage: string): void {
+  roonConnection.status.set_status(baseMessage, false);
+  const username = state.bandcamp.username;
+  if (!username) return;
+  fetchFanCollectionPage(username, state.bandcamp.identityCookie)
+    .then((page) => {
+      roonConnection.status.set_status(`${baseMessage} — ${page.collection.itemCount} items in collection`, false);
+    })
+    .catch((err: unknown) => logger.warn({ err, username }, 'status: failed to fetch collection count'));
+}
 
 const roonConnection = new RoonConnection({
   logger,
@@ -34,7 +91,16 @@ const roonConnection = new RoonConnection({
     : {}),
   onCorePaired: (core) => {
     transport = new RoonTransport(core, logger);
-    roonConnection.status.set_status(`Paired with ${core.display_name}`, false);
+    updateStatus(`Paired with ${core.display_name}`);
+    // Recover from a crash/restart without a manual replay: if there was a
+    // queue in progress and we know which zone it was on, resume it.
+    const zoneId = state.settings.defaultZoneId;
+    if (!queue.isEmpty() && zoneId) {
+      transport
+        .playStation(STATION_NAME, zoneId)
+        .then(() => logger.info({ zoneId }, 'roon: resumed queue after (re)pairing'))
+        .catch((err: unknown) => logger.warn({ err, zoneId }, 'roon: failed to resume queue after (re)pairing'));
+    }
   },
   onCoreUnpaired: () => {
     transport = undefined;
@@ -51,20 +117,16 @@ const api = new WebApi({
   transport: () => transport,
   stationName: STATION_NAME,
   defaultZoneId: () => state.settings.defaultZoneId,
+  setDefaultZoneId,
   bandcampUsername: () => state.bandcamp.username,
+  bandcampIdentityCookie: () => state.bandcamp.identityCookie,
   logger,
   requestSkip: () => relay.requestSkip(),
+  getSettings,
+  updateSettings,
 });
 
 const webServer = new WebServer({ port: WEB_PORT, relay, api, logger });
-
-function persistQueue(): void {
-  const queueState = queue.toState();
-  saveState({
-    ...state,
-    queue: { items: queueState.items as unknown[], position: queueState.position },
-  });
-}
 
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'shutting down');

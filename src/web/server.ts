@@ -94,6 +94,11 @@ export class WebServer {
       const body = (await this.readJsonBody(req)) as { action?: string };
       return api.control(body.action ?? '');
     }
+    if (path === '/api/settings' && req.method === 'GET') return Promise.resolve(api.settings());
+    if (path === '/api/settings' && req.method === 'POST') {
+      const body = (await this.readJsonBody(req)) as Parameters<typeof api.updateSettings>[0];
+      return api.updateSettings(body);
+    }
     return { status: 404, body: { error: 'not found' } };
   }
 }

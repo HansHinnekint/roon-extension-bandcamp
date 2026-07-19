@@ -21,11 +21,22 @@ export interface PairingOptions {
  * direct connect is the primary path (see docs/protocol-notes.md); discovery
  * remains available as a fallback for networks where it does work.
  */
+const RECONNECT_BASE_MS = 2_000;
+const RECONNECT_MAX_MS = 30_000;
+
+/** Exported for unit testing — capped exponential backoff, attempt is 0-based. */
+export function computeReconnectDelayMs(attempt: number): number {
+  return Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS);
+}
+
 export class RoonConnection {
   readonly roon: RoonApi;
   readonly status: RoonApiStatus;
   private readonly logger: Logger;
   private readonly directConnect: PairingOptions['directConnect'];
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private stopped = false;
 
   constructor(opts: PairingOptions) {
     this.logger = opts.logger;
@@ -54,6 +65,7 @@ export class RoonConnection {
       },
       core_paired: (core) => {
         this.logger.info({ core: core.display_name }, 'roon: paired');
+        this.reconnectAttempt = 0;
         opts.onCorePaired(core);
       },
       core_unpaired: (core) => {
@@ -75,7 +87,10 @@ export class RoonConnection {
       this.roon.ws_connect({
         host: this.directConnect.host,
         port: this.directConnect.port,
-        onclose: () => this.logger.warn('roon: connection closed'),
+        onclose: () => {
+          this.logger.warn('roon: connection closed');
+          this.scheduleReconnect();
+        },
       });
     } else {
       this.logger.info('roon: starting discovery');
@@ -83,7 +98,26 @@ export class RoonConnection {
     }
   }
 
+  /**
+   * Direct connect has no built-in retry (unlike SOOD discovery, which
+   * periodically re-scans) — if the Core restarts, the websocket just
+   * closes and nothing reconnects on its own. Retry with capped
+   * exponential backoff so the extension recovers without a manual restart.
+   */
+  private scheduleReconnect(): void {
+    if (this.stopped || !this.directConnect) return;
+    const delay = computeReconnectDelayMs(this.reconnectAttempt);
+    this.reconnectAttempt += 1;
+    this.logger.info({ delayMs: delay }, 'roon: scheduling reconnect');
+    this.reconnectTimer = setTimeout(() => {
+      if (this.stopped) return;
+      this.connect();
+    }, delay);
+  }
+
   disconnect(): void {
+    this.stopped = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.roon.stop_discovery();
   }
 }
