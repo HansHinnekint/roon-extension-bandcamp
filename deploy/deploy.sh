@@ -35,19 +35,25 @@ npm run build
 npm test
 
 echo "==> shipping to $TARGET:$RELEASE"
-ssh "$TARGET" "mkdir -p '$RELEASE'"
-rsync -az --delete dist package.json package-lock.json "$TARGET:$RELEASE/"
+ssh "$TARGET" "sudo mkdir -p '$RELEASE' && sudo chown hans:hans '$RELEASE'"
+# Use tar+scp instead of rsync for cross-platform compatibility (Windows/Linux)
+tar -czf /tmp/release.tar.gz dist package.json package-lock.json
+scp /tmp/release.tar.gz "$TARGET:/tmp/"
+ssh "$TARGET" "cd '$RELEASE' && tar -xzf /tmp/release.tar.gz && rm /tmp/release.tar.gz && sudo chown -R hans:hans ."
+rm /tmp/release.tar.gz
 
 echo "==> installing production deps + switching symlink"
 ssh "$TARGET" "
   set -euo pipefail
   cd '$RELEASE'
   npm ci --omit=dev
-  ln -sfn '$RELEASE' $BASE/app
+  sudo chown -R roon-bandcamp:roon-bandcamp '$RELEASE'
+  sudo rm -rf $BASE/app
+  sudo ln -sfn '$RELEASE' $BASE/app
   sudo systemctl restart $SERVICE
 "
 
 echo "==> pruning old releases (keep 3)"
-ssh "$TARGET" "ls -1dt $BASE/releases/*/ | tail -n +4 | xargs -r rm -rf"
+ssh "$TARGET" "ls -1dt $BASE/releases/*/ | tail -n +4 | xargs -r sudo rm -rf"
 
 echo "==> done. check: ssh $TARGET journalctl -u $SERVICE -n 20"
