@@ -1,7 +1,7 @@
 /**
  * Minimal type declarations for the untyped CommonJS Roon SDK packages.
  * Typed only as far as we use them; the SDK source itself
- * (node_modules/node-roon-api*/lib.js) is the reference.
+ * (lib.js in each node-roon-api package) is the reference.
  */
 
 declare module 'node-roon-api' {
