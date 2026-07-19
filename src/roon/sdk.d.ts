@@ -73,7 +73,6 @@ declare module 'node-roon-api-transport' {
 
   export default class RoonApiTransport {
     constructor(core: RoonCore);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     get_zones(cb: (error: string | false, body: { zones: RoonZone[] }) => void): void;
     control(
       zone: RoonZone | string,
@@ -149,7 +148,6 @@ declare module 'node-roon-api-browse' {
 }
 
 declare module 'node-roon-api-status' {
-  import type { RoonCore } from 'node-roon-api';
   export default class RoonApiStatus {
     constructor(roon: unknown);
     set_status(message: string, is_error: boolean): void;
