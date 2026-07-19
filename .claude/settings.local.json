@@ -124,7 +124,13 @@
       "Bash(curl -s -m 20 -X POST \"http://localhost:3000/api/play\" -H \"Content-Type: application/json\" -d '{\"url\":\"https://caughtinjoy.bandcamp.com/album/black-velvet-orbit\",\"zoneId\":\"1601eb9e649b43e587364d954550f792b4b1\",\"startTrackNum\":3}' -w \"\\\\nHTTP_STATUS:%{http_code}\\\\n\")",
       "Bash(ssh -o BatchMode=yes hans@172.19.3.85 \"sudo journalctl -u roon-bandcamp -n 8 --no-pager 2>&1\")",
       "Bash(curl -s -m 15 \"http://localhost:3000/api/search?q=Fr%C3%A9d%C3%A9ric%20Olivier%20Z%C3%A9ro\")",
-      "Bash(curl -s -m 20 -X POST \"http://localhost:3000/api/play\" -H \"Content-Type: application/json\" -d '{\"url\":\"https://midibitch.bandcamp.com/album/z-ro\",\"zoneId\":\"1601eb9e649b43e587364d954550f792b4b1\"}' -w \"\\\\nHTTP_STATUS:%{http_code}\\\\n\")"
+      "Bash(curl -s -m 20 -X POST \"http://localhost:3000/api/play\" -H \"Content-Type: application/json\" -d '{\"url\":\"https://midibitch.bandcamp.com/album/z-ro\",\"zoneId\":\"1601eb9e649b43e587364d954550f792b4b1\"}' -w \"\\\\nHTTP_STATUS:%{http_code}\\\\n\")",
+      "Bash(gh auth *)",
+      "Bash(git tag *)",
+      "Bash(gh release create v0.2.0 --title 'v0.2.0 — Discover, album detail modal, and live playback fixes' --notes ' *)",
+      "Bash(gh release *)",
+      "Bash(gh api *)",
+      "Bash(npm whoami *)"
     ]
   }
 }

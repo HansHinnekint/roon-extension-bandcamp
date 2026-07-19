@@ -1,12 +1,16 @@
 {
   "name": "roon-extension-bandcamp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Roon extension to browse and play your Bandcamp collection on any Roon zone",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "main": "dist/index.js",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"require('fs').cpSync('src/web/public','dist/web/public',{recursive:true})\"",
     "start": "node dist/index.js",
@@ -14,7 +18,8 @@
     "test": "vitest run test/unit",
     "test:contract": "vitest run test/contract",
     "test:integration": "vitest run test/integration",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "cheerio": "^1.0.0",
